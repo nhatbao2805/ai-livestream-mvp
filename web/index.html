@@ -1,0 +1,1154 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Livestream Studio — Control Room</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <style>
+    :root {
+      /* === Unified Dark-Studio Broadcast Control Room Tokens === */
+      /* Surfaces */
+      --semantic-color-bg-canvas: #0B0D12;
+      --semantic-color-bg-surface: #131720;
+      --semantic-color-bg-elevated: #1A202D;
+      --semantic-color-bg-input: #0E1219;
+      --semantic-color-bg-stage: #07090D;
+
+      /* Borders */
+      --semantic-color-border-subtle: rgba(244, 245, 247, 0.08);
+      --semantic-color-border-default: rgba(244, 245, 247, 0.15);
+      --semantic-color-border-strong: rgba(244, 245, 247, 0.24);
+      --semantic-color-border-focus: #38BDF8;
+
+      /* Text Palette — Strictly 4 Inverse Text Tokens (WCAG AA >= 4.5:1) */
+      --semantic-color-text-inverse: #F4F5F7;
+      --semantic-color-text-inverse-muted: #B8C0CC;
+      --semantic-color-text-inverse-subtle: #8C96A6;
+      --semantic-color-text-accent-inverse: #6EE7B7;
+
+      /* Semantic Feedback & Status */
+      --semantic-color-status-ok: #34D399;
+      --semantic-color-status-ok-bg: rgba(52, 211, 153, 0.14);
+      --semantic-color-status-warn: #FBBF24;
+      --semantic-color-status-warn-bg: rgba(251, 191, 36, 0.14);
+      --semantic-color-status-danger: #F87171;
+      --semantic-color-status-danger-bg: rgba(248, 113, 113, 0.14);
+      --semantic-color-status-info: #60A5FA;
+      --semantic-color-status-info-bg: rgba(96, 165, 250, 0.14);
+
+      /* Actions */
+      --semantic-color-action-primary: #2563EB;
+      --semantic-color-action-primary-hover: #1D4ED8;
+      --semantic-color-action-danger: #DC2626;
+      --semantic-color-action-danger-hover: #B91C1C;
+      --semantic-color-action-secondary: #1E2534;
+      --semantic-color-action-secondary-hover: #283145;
+
+      /* Typography & Unified Button Component Tokens */
+      --font-sans: 'Be Vietnam Pro', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      --component-button-font-family: var(--font-sans);
+      --component-button-font-size: 14px;
+      --component-button-font-weight: 600;
+      --component-button-line-height: 1.25;
+
+      /* Radii & Spacing */
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --radius-pill: 999px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background-color: var(--semantic-color-bg-canvas);
+      color: var(--semantic-color-text-inverse);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    /* Unified Button & Tab Typography */
+    button,
+    .btn,
+    .tab-btn,
+    .chip-btn {
+      font-family: var(--component-button-font-family);
+      font-size: var(--component-button-font-size);
+      font-weight: var(--component-button-font-weight);
+      line-height: var(--component-button-line-height);
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease;
+    }
+
+    button:disabled {
+      opacity: 0.48;
+      cursor: not-allowed;
+    }
+
+    button:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible {
+      outline: 2px solid var(--semantic-color-border-focus);
+      outline-offset: 2px;
+    }
+
+    /* === App Shell === */
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+      max-width: 1520px;
+      margin: 0 auto;
+      padding: 16px 20px 24px;
+      gap: 16px;
+    }
+
+    /* === Top Bar === */
+    .topbar {
+      background-color: var(--semantic-color-bg-surface);
+      border: 1px solid var(--semantic-color-border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 14px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .topbar-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px 16px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .brand-mark {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background-color: var(--semantic-color-action-primary);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      color: var(--semantic-color-text-inverse);
+    }
+
+    .brand-text {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .brand-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--semantic-color-text-inverse);
+    }
+
+    .brand-sub {
+      font-size: 12px;
+      color: var(--semantic-color-text-inverse-subtle);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Status Pills + Telemetry */
+    .status-telemetry-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 14px;
+    }
+
+    .status-pills {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 11px;
+      border-radius: var(--radius-pill);
+      background-color: var(--semantic-color-bg-elevated);
+      border: 1px solid var(--semantic-color-border-subtle);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--semantic-color-text-inverse-muted);
+      white-space: nowrap;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background-color: var(--semantic-color-text-inverse-subtle);
+      flex-shrink: 0;
+    }
+
+    .status-pill[data-state="online"],
+    .status-pill[data-state="connected"] {
+      background-color: var(--semantic-color-status-ok-bg);
+      border-color: rgba(52, 211, 153, 0.35);
+      color: var(--semantic-color-text-accent-inverse);
+    }
+
+    .status-pill[data-state="online"] .status-dot,
+    .status-pill[data-state="connected"] .status-dot {
+      background-color: var(--semantic-color-status-ok);
+    }
+
+    .status-pill[data-state="connecting"] {
+      background-color: var(--semantic-color-status-warn-bg);
+      border-color: rgba(251, 191, 36, 0.35);
+      color: var(--semantic-color-status-warn);
+    }
+
+    .status-pill[data-state="connecting"] .status-dot {
+      background-color: var(--semantic-color-status-warn);
+    }
+
+    .status-pill[data-state="offline"],
+    .status-pill[data-state="failed"] {
+      background-color: var(--semantic-color-status-danger-bg);
+      border-color: rgba(248, 113, 113, 0.35);
+      color: var(--semantic-color-status-danger);
+    }
+
+    .status-pill[data-state="offline"] .status-dot,
+    .status-pill[data-state="failed"] .status-dot {
+      background-color: var(--semantic-color-status-danger);
+    }
+
+    .telemetry-strip {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      background-color: var(--semantic-color-bg-input);
+      border: 1px solid var(--semantic-color-border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 4px;
+    }
+
+    .metric-item {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 6px;
+    }
+
+    .metric-item + .metric-item {
+      border-left: 1px solid var(--semantic-color-border-subtle);
+      border-top-left-radius: 0;
+      border-bottom-left-radius: 0;
+    }
+
+    .metric-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--semantic-color-text-inverse-subtle);
+    }
+
+    .metric-value {
+      font-size: 13px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--semantic-color-text-inverse);
+    }
+
+    /* Tunnel Config Bar */
+    .tunnel-bar {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto;
+      gap: 10px;
+      align-items: end;
+      padding-top: 12px;
+      border-top: 1px solid var(--semantic-color-border-subtle);
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .field-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--semantic-color-text-inverse-muted);
+    }
+
+    .text-input,
+    .textarea-input {
+      width: 100%;
+      background-color: var(--semantic-color-bg-input);
+      border: 1px solid var(--semantic-color-border-default);
+      border-radius: var(--radius-sm);
+      color: var(--semantic-color-text-inverse);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.4;
+      padding: 9px 12px;
+      transition: border-color 140ms ease;
+    }
+
+    .text-input::placeholder,
+    .textarea-input::placeholder {
+      color: var(--semantic-color-text-inverse-subtle);
+    }
+
+    .text-input:hover,
+    .textarea-input:hover {
+      border-color: var(--semantic-color-border-strong);
+    }
+
+    .textarea-input {
+      resize: vertical;
+      min-height: 112px;
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 16px;
+      border-radius: var(--radius-sm);
+      white-space: nowrap;
+      color: var(--semantic-color-text-inverse);
+    }
+
+    .btn-primary {
+      background-color: var(--semantic-color-action-primary);
+      border-color: rgba(244, 245, 247, 0.12);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background-color: var(--semantic-color-action-primary-hover);
+    }
+
+    .btn-secondary {
+      background-color: var(--semantic-color-action-secondary);
+      border-color: var(--semantic-color-border-default);
+      color: var(--semantic-color-text-inverse);
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background-color: var(--semantic-color-action-secondary-hover);
+      border-color: var(--semantic-color-border-strong);
+    }
+
+    .btn-danger {
+      background-color: var(--semantic-color-action-danger);
+      border-color: rgba(244, 245, 247, 0.14);
+    }
+
+    .btn-danger:hover:not(:disabled) {
+      background-color: var(--semantic-color-action-danger-hover);
+    }
+
+    .btn-ghost {
+      background-color: transparent;
+      border-color: var(--semantic-color-border-subtle);
+      color: var(--semantic-color-text-inverse-muted);
+      padding: 7px 12px;
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      background-color: var(--semantic-color-bg-elevated);
+      color: var(--semantic-color-text-inverse);
+    }
+
+    /* === Alert / Error Banner === */
+    .alert-banner {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--semantic-color-border-default);
+      background-color: var(--semantic-color-bg-elevated);
+      color: var(--semantic-color-text-inverse);
+    }
+
+    .alert-banner[hidden] {
+      display: none;
+    }
+
+    .alert-banner[data-level="error"] {
+      background-color: var(--semantic-color-status-danger-bg);
+      border-color: rgba(248, 113, 113, 0.45);
+      color: var(--semantic-color-text-inverse);
+    }
+
+    .alert-banner[data-level="warn"] {
+      background-color: var(--semantic-color-status-warn-bg);
+      border-color: rgba(251, 191, 36, 0.45);
+      color: var(--semantic-color-text-inverse);
+    }
+
+    .alert-banner[data-level="ok"] {
+      background-color: var(--semantic-color-status-ok-bg);
+      border-color: rgba(52, 211, 153, 0.45);
+      color: var(--semantic-color-text-inverse);
+    }
+
+    .alert-body {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
+
+    .alert-title {
+      font-weight: 700;
+      font-size: 14px;
+    }
+
+    .alert-detail {
+      font-size: 13px;
+      color: var(--semantic-color-text-inverse-muted);
+    }
+
+    /* === Main 2-Column Studio Grid === */
+    .studio-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.18fr) minmax(0, 0.82fr);
+      gap: 18px;
+      flex: 1;
+      align-items: start;
+    }
+
+    .panel {
+      background-color: var(--semantic-color-bg-surface);
+      border: 1px solid var(--semantic-color-border-subtle);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      min-width: 0;
+    }
+
+    /* === Left Column: Live Avatar Stage === */
+    .stage-panel {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .stage-frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background-color: var(--semantic-color-bg-stage);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    /* Clean unobstructed video frame — zero overlays on active stream */
+    #avatarVideo {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: contain;
+      background-color: var(--semantic-color-bg-stage);
+    }
+
+    .stage-placeholder {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 24px;
+      text-align: center;
+      background-color: var(--semantic-color-bg-stage);
+    }
+
+    .stage-placeholder[hidden] {
+      display: none;
+    }
+
+    .placeholder-icon {
+      width: 48px;
+      height: 48px;
+      border-radius: 12px;
+      background-color: var(--semantic-color-bg-elevated);
+      border: 1px solid var(--semantic-color-border-default);
+      display: grid;
+      place-items: center;
+      color: var(--semantic-color-text-inverse-muted);
+    }
+
+    .placeholder-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--semantic-color-text-inverse);
+    }
+
+    .placeholder-desc {
+      margin: 0;
+      max-width: 420px;
+      font-size: 13px;
+      color: var(--semantic-color-text-inverse-subtle);
+    }
+
+    /* Controls Bar Directly BELOW the Video */
+    .stage-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 16px;
+      background-color: var(--semantic-color-bg-surface);
+      border-top: 1px solid var(--semantic-color-border-subtle);
+    }
+
+    .stage-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .session-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      border-radius: var(--radius-sm);
+      background-color: var(--semantic-color-bg-input);
+      border: 1px solid var(--semantic-color-border-subtle);
+      font-size: 12px;
+      color: var(--semantic-color-text-inverse-subtle);
+    }
+
+    .session-value {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--semantic-color-text-inverse-muted);
+    }
+
+    /* === Right Column: Control Tabs === */
+    .control-panel {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .tab-bar {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+      padding: 12px 14px 0;
+      border-bottom: 1px solid var(--semantic-color-border-subtle);
+      background-color: var(--semantic-color-bg-surface);
+    }
+
+    .tab-btn {
+      padding: 11px 14px;
+      border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+      background-color: transparent;
+      border: 1px solid transparent;
+      border-bottom: 2px solid transparent;
+      color: var(--semantic-color-text-inverse-subtle);
+      text-align: center;
+    }
+
+    .tab-btn:hover {
+      color: var(--semantic-color-text-inverse);
+      background-color: rgba(244, 245, 247, 0.04);
+    }
+
+    .tab-btn[aria-selected="true"] {
+      color: var(--semantic-color-text-inverse);
+      background-color: var(--semantic-color-bg-elevated);
+      border-color: var(--semantic-color-border-subtle);
+      border-bottom-color: var(--semantic-color-action-primary);
+    }
+
+    .tab-body {
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .tab-body[hidden] {
+      display: none;
+    }
+
+    .section-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .section-title {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--semantic-color-text-inverse);
+    }
+
+    .section-hint {
+      font-size: 12px;
+      color: var(--semantic-color-text-inverse-subtle);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Quick Sample Buttons / Chips */
+    .samples-block {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .samples-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .chip-btn {
+      padding: 8px 12px;
+      border-radius: var(--radius-sm);
+      background-color: var(--semantic-color-bg-elevated);
+      border: 1px solid var(--semantic-color-border-default);
+      color: var(--semantic-color-text-inverse-muted);
+      text-align: left;
+    }
+
+    .chip-btn:hover:not(:disabled) {
+      background-color: var(--semantic-color-action-secondary-hover);
+      border-color: var(--semantic-color-border-strong);
+      color: var(--semantic-color-text-inverse);
+    }
+
+    .form-footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .checkbox-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--semantic-color-text-inverse-muted);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .checkbox-label input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--semantic-color-action-primary);
+      cursor: pointer;
+    }
+
+    .inline-feedback {
+      font-size: 12px;
+      color: var(--semantic-color-text-inverse-subtle);
+      min-height: 18px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .inline-feedback[data-state="ok"] {
+      color: var(--semantic-color-text-accent-inverse);
+    }
+
+    .inline-feedback[data-state="error"] {
+      color: var(--semantic-color-status-danger);
+    }
+
+    /* Mode 2: Comment Inputs & Conversation Log */
+    .comment-form {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .comment-row {
+      display: grid;
+      grid-template-columns: minmax(120px, 0.38fr) minmax(0, 0.62fr);
+      gap: 10px;
+    }
+
+    .chat-log-wrapper {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      border-top: 1px solid var(--semantic-color-border-subtle);
+      padding-top: 14px;
+    }
+
+    .chat-log {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: 360px;
+      min-height: 180px;
+      overflow-y: auto;
+      padding: 12px;
+      background-color: var(--semantic-color-bg-input);
+      border: 1px solid var(--semantic-color-border-subtle);
+      border-radius: var(--radius-md);
+    }
+
+    .chat-empty {
+      margin: auto;
+      text-align: center;
+      font-size: 13px;
+      color: var(--semantic-color-text-inverse-subtle);
+      padding: 24px 12px;
+    }
+
+    .chat-turn {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 12px;
+      border-radius: var(--radius-sm);
+      background-color: var(--semantic-color-bg-elevated);
+      border: 1px solid var(--semantic-color-border-subtle);
+    }
+
+    .chat-viewer-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .chat-viewer-name {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--semantic-color-status-info);
+    }
+
+    .chat-time {
+      font-size: 11px;
+      color: var(--semantic-color-text-inverse-subtle);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .chat-comment-text {
+      margin: 0;
+      font-size: 13px;
+      color: var(--semantic-color-text-inverse-muted);
+    }
+
+    .chat-ai-box {
+      padding: 10px 12px;
+      border-radius: 8px;
+      background-color: var(--semantic-color-bg-surface);
+      border-left: 3px solid var(--semantic-color-status-ok);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .chat-ai-text {
+      margin: 0;
+      font-size: 14px;
+      color: var(--semantic-color-text-inverse);
+      line-height: 1.5;
+    }
+
+    .chat-badges {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .latency-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 8px;
+      border-radius: var(--radius-pill);
+      background-color: var(--semantic-color-bg-elevated);
+      border: 1px solid var(--semantic-color-border-subtle);
+      font-size: 11px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--semantic-color-text-accent-inverse);
+    }
+
+    /* === Responsive Breakpoints === */
+    @media (max-width: 1120px) {
+      .tunnel-bar {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      }
+
+      .studio-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    @media (max-width: 680px) {
+      .app-shell {
+        padding: 12px;
+      }
+
+      .tunnel-bar,
+      .comment-row {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .stage-controls {
+        flex-direction: column;
+        align-items: stretch;
+      }
+
+      .stage-actions {
+        width: 100%;
+      }
+
+      .stage-actions .btn {
+        flex: 1;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- ==================== TOP BAR ==================== -->
+    <header class="topbar">
+      <div class="topbar-row">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="4" width="20" height="14" rx="3" />
+              <path d="M8 21h8" />
+              <path d="M12 18v3" />
+              <polygon points="10 8 15 11 10 14 10 8" fill="currentColor" stroke="none" />
+            </svg>
+          </div>
+          <div class="brand-text">
+            <h1 class="brand-title">AI Livestream Studio</h1>
+            <span class="brand-sub" id="studioMeta">Avatar: host_vn_01 · Giọng: user_clone</span>
+          </div>
+        </div>
+
+        <div class="status-telemetry-group">
+          <div class="status-pills" aria-label="Trạng thái dịch vụ">
+            <span class="status-pill" id="ttsStatusPill" data-state="offline">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="ttsStatusText">TTS: Offline</span>
+            </span>
+            <span class="status-pill" id="ltStatusPill" data-state="offline">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="ltStatusText">LiveTalking: Offline</span>
+            </span>
+            <span class="status-pill" id="webrtcStatusPill" data-state="idle">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="webrtcStatusText">WebRTC: idle</span>
+            </span>
+          </div>
+
+          <div class="telemetry-strip" aria-label="Thông số độ trễ trực tiếp">
+            <div class="metric-item">
+              <span class="metric-label">LLM</span>
+              <span class="metric-value" id="metricLlmMs">-- ms</span>
+            </div>
+            <div class="metric-item">
+              <span class="metric-label">RTT</span>
+              <span class="metric-value" id="metricRttMs">-- ms</span>
+            </div>
+            <div class="metric-item">
+              <span class="metric-label">FPS</span>
+              <span class="metric-value" id="metricFps">--</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <form class="tunnel-bar" id="tunnelForm" autocomplete="off">
+        <div class="field-group">
+          <label class="field-label" for="ltUrlInput">COLAB_LIVETALKING_URL (Port 8010)</label>
+          <input
+            type="url"
+            id="ltUrlInput"
+            class="text-input"
+            placeholder="https://xxxx-lt.trycloudflare.com"
+            spellcheck="false"
+          />
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="ttsUrlInput">COLAB_TTS_URL (Port 8001)</label>
+          <input
+            type="url"
+            id="ttsUrlInput"
+            class="text-input"
+            placeholder="https://xxxx-tts.trycloudflare.com"
+            spellcheck="false"
+          />
+        </div>
+
+        <button type="submit" id="saveTunnelBtn" class="btn btn-secondary">
+          Lưu &amp; Kiểm tra
+        </button>
+
+        <button type="button" id="connectBtn" class="btn btn-primary">
+          Kết nối WebRTC
+        </button>
+      </form>
+    </header>
+
+    <!-- ==================== ALERT BANNER ==================== -->
+    <div id="alertBanner" class="alert-banner" role="alert" hidden>
+      <div class="alert-body">
+        <div id="alertTitle" class="alert-title">Thông báo</div>
+        <div id="alertDetail" class="alert-detail"></div>
+      </div>
+      <button type="button" id="dismissAlertBtn" class="btn btn-ghost" aria-label="Đóng thông báo">
+        Đóng
+      </button>
+    </div>
+
+    <!-- ==================== MAIN 2-COLUMN WORKSPACE ==================== -->
+    <main class="studio-grid">
+      <!-- LEFT COLUMN: LIVE AVATAR STAGE -->
+      <section class="panel stage-panel" aria-label="Khung hình phát trực tiếp Avatar">
+        <div class="stage-frame">
+          <video id="avatarVideo" autoplay playsinline></video>
+          <div id="videoPlaceholder" class="stage-placeholder">
+            <div class="placeholder-icon" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M15 10l4.553-2.276A1 1 0 0 1 21 8.618v6.764a1 1 0 0 1-1.447.894L15 14v-4z" />
+                <rect x="3" y="6" width="12" height="12" rx="2" />
+              </svg>
+            </div>
+            <p class="placeholder-title">Chưa kết nối luồng Avatar WebRTC</p>
+            <p class="placeholder-desc">
+              Dán 2 đường dẫn Colab Tunnel ở thanh trên, bấm <strong>Lưu &amp; Kiểm tra</strong> rồi chọn <strong>Kết nối WebRTC</strong> để bắt đầu phát trực tiếp.
+            </p>
+          </div>
+        </div>
+
+        <div class="stage-controls">
+          <div class="stage-actions">
+            <button type="button" id="interruptBtn" class="btn btn-danger" disabled>
+              Dừng nói ngay (Interrupt)
+            </button>
+            <button type="button" id="muteBtn" class="btn btn-secondary" aria-pressed="false">
+              Tắt tiếng
+            </button>
+          </div>
+
+          <div class="session-meta" title="Session ID hiện tại của LiveTalking">
+            <span>Session ID:</span>
+            <span id="sessionIdReadout" class="session-value">Chưa kết nối</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT COLUMN: CONTROL TABS -->
+      <section class="panel control-panel" aria-label="Bảng điều khiển kịch bản và bình luận">
+        <div class="tab-bar" role="tablist" aria-label="Chế độ điều khiển">
+          <button
+            type="button"
+            id="tabMode1"
+            class="tab-btn"
+            role="tab"
+            aria-selected="true"
+            aria-controls="panelMode1"
+          >
+            Đọc kịch bản
+          </button>
+          <button
+            type="button"
+            id="tabMode2"
+            class="tab-btn"
+            role="tab"
+            aria-selected="false"
+            aria-controls="panelMode2"
+          >
+            Mô phỏng Comment
+          </button>
+        </div>
+
+        <!-- TAB 1: MODE 1 — ĐỌC KỊCH BẢN -->
+        <div id="panelMode1" class="tab-body" role="tabpanel" aria-labelledby="tabMode1">
+          <div class="samples-block">
+            <div class="section-header">
+              <h2 class="section-title">Câu mẫu nhanh</h2>
+              <span class="section-hint">Nhấn để điền nhanh</span>
+            </div>
+            <div class="samples-grid">
+              <button
+                type="button"
+                class="chip-btn script-sample-btn"
+                data-sample="Xin chào mọi người đang xem buổi phát trực tiếp hôm nay, chúc cả nhà một ngày thật nhiều năng lượng nhé!"
+              >
+                Chào khán giả
+              </button>
+              <button
+                type="button"
+                class="chip-btn script-sample-btn"
+                data-sample="Hôm nay mình sẽ chia sẻ chi tiết các tính năng nổi bật và giải đáp ngay mọi thắc mắc của các bạn trong phần bình luận."
+              >
+                Giới thiệu
+              </button>
+              <button
+                type="button"
+                class="chip-btn script-sample-btn"
+                data-sample="Cảm ơn các bạn đã theo dõi và ủng hộ buổi livestream hôm nay, hẹn gặp lại mọi người ở phiên phát sóng tiếp theo nhé!"
+              >
+                Cảm ơn
+              </button>
+            </div>
+          </div>
+
+          <form id="scriptForm" class="field-group" style="gap: 12px;">
+            <div class="section-header">
+              <label class="field-label" for="scriptInput">Nội dung kịch bản tiếng Việt</label>
+              <span class="section-hint" id="scriptWordCount">0 từ</span>
+            </div>
+            <textarea
+              id="scriptInput"
+              class="textarea-input"
+              placeholder="Nhập câu tiếng Việt để Avatar đọc trực tiếp bằng giọng đã clone..."
+            ></textarea>
+
+            <div class="form-footer">
+              <label class="checkbox-label">
+                <input type="checkbox" id="scriptInterruptCheck" checked />
+                <span>Ngắt câu đang nói (Interrupt)</span>
+              </label>
+
+              <button type="submit" id="speakBtn" class="btn btn-primary">
+                Đọc ngay
+              </button>
+            </div>
+
+            <div id="speakFeedback" class="inline-feedback" aria-live="polite"></div>
+          </form>
+        </div>
+
+        <!-- TAB 2: MODE 2 — MÔ PHỎNG COMMENT LIVESTREAM -->
+        <div id="panelMode2" class="tab-body" role="tabpanel" aria-labelledby="tabMode2" hidden>
+          <div class="samples-block">
+            <div class="section-header">
+              <h2 class="section-title">Bình luận mẫu</h2>
+              <span class="section-hint">Thử nhanh phản hồi Gemini</span>
+            </div>
+            <div class="samples-grid">
+              <button
+                type="button"
+                class="chip-btn comment-sample-btn"
+                data-sample="Sản phẩm này có giảm giá hôm nay không ạ?"
+              >
+                Sản phẩm này có giảm giá hôm nay không ạ?
+              </button>
+              <button
+                type="button"
+                class="chip-btn comment-sample-btn"
+                data-sample="Chào shop, ship về Hà Nội mất mấy ngày?"
+              >
+                Chào shop, ship về Hà Nội mất mấy ngày?
+              </button>
+            </div>
+          </div>
+
+          <form id="commentForm" class="comment-form">
+            <div class="comment-row">
+              <div class="field-group">
+                <label class="field-label" for="viewerNameInput">Tên khán giả</label>
+                <input
+                  type="text"
+                  id="viewerNameInput"
+                  class="text-input"
+                  value="Minh Anh"
+                  placeholder="Minh Anh"
+                />
+              </div>
+
+              <div class="field-group">
+                <label class="field-label" for="commentInput">Nội dung bình luận</label>
+                <input
+                  type="text"
+                  id="commentInput"
+                  class="text-input"
+                  placeholder="Nhập bình luận của khán giả..."
+                />
+              </div>
+            </div>
+
+            <div class="form-footer">
+              <label class="checkbox-label">
+                <input type="checkbox" id="commentInterruptCheck" checked />
+                <span>Ngắt câu đang nói (Interrupt)</span>
+              </label>
+
+              <button type="submit" id="sendCommentBtn" class="btn btn-primary">
+                Gửi Comment
+              </button>
+            </div>
+          </form>
+
+          <div class="chat-log-wrapper">
+            <div class="section-header">
+              <h2 class="section-title">Nhật ký hội thoại trực tiếp</h2>
+              <button type="button" id="clearLogBtn" class="btn btn-ghost">Xóa nhật ký</button>
+            </div>
+            <div id="chatLog" class="chat-log" aria-live="polite">
+              <div class="chat-empty" id="chatEmptyState">
+                Chưa có bình luận nào. Gửi một bình luận ở trên để Gemini trả lời và phát qua Avatar.
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>
