@@ -1,0 +1,47 @@
+# ==============================================================================
+# Avatar Real-time Dependencies (MuseTalk 1.5 + lipku/LiveTalking)
+# Target runtime: Google Colab Free T4 (16 GB VRAM, CUDA) — DO NOT install on MacBook
+# ==============================================================================
+#
+# Recommended installation order on Google Colab T4 (Cell 3):
+#   1. System libraries:
+#        sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng
+#   2. OpenMMLab stack (install via `mim` in this exact order so prebuilt CUDA
+#      wheels for mmcv are resolved instead of compiling from source):
+#        pip install --no-cache-dir -U openmim
+#        mim install mmengine
+#        mim install "mmcv>=2.0.1,<2.2.0"
+#        mim install "mmdet>=3.1.0,<3.3.0"
+#        mim install "mmpose>=1.1.0,<1.4.0"
+#   3. Remaining LiveTalking + MuseTalk packages:
+#        pip install -r avatar/requirements-avatar.txt
+# ==============================================================================
+
+# --- OpenMMLab (face detection & DWPose landmarks for MuseTalk 1.5) ---
+openmim
+mmengine
+mmcv>=2.0.1,<2.2.0
+mmdet>=3.1.0,<3.3.0
+mmpose>=1.1.0,<1.4.0
+
+# --- LiveTalking WebRTC & HTTP server ---
+aiortc
+aiohttp
+aiohttp-cors
+resampy
+
+# --- MuseTalk 1.5 Diffusion / VAE / Whisper runtime ---
+diffusers
+transformers
+accelerate
+einops
+omegaconf
+
+# --- Video, Image & Audio I/O ---
+opencv-python-headless
+imageio
+imageio-ffmpeg
+huggingface-hub
+gdown
+soundfile
+librosa

@@ -1,0 +1,21 @@
+# ==============================================================================
+# Voice Module Dependencies (Phase 1 & Phase 2: Audio Preprocess + VieNeu-TTS)
+# ==============================================================================
+# System libraries required BEFORE pip install:
+#   - Google Colab / Ubuntu: sudo apt-get install -y ffmpeg espeak-ng
+#   - MacBook (Homebrew):    brew install ffmpeg espeak-ng
+#
+# Note for local testing on MacBook Apple Silicon (Metal acceleration):
+#   pip install vieneu --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/metal/
+# ==============================================================================
+
+vieneu>=0.2.0
+soe-vinorm>=0.1.0
+silero-vad>=5.1.2
+soundfile>=0.12.1
+numpy>=1.24.0,<2.0.0
+scipy>=1.11.0
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic>=2.7.0
+httpx>=0.27.0
