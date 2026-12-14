@@ -1,0 +1,40 @@
+THIRD-PARTY SOFTWARE LICENSES AND ATTRIBUTIONS
+==============================================
+
+This project ("ai-livestream-mvp") integrates or interfaces with the following
+open-source components. When distributing or commercializing builds based on
+this repository, preserve the respective copyright notices and license texts.
+
+1. VieNeu-TTS (pnnbao97/VieNeu-TTS — PyPI package: `vieneu`)
+   - License: Apache License 2.0
+   - Commercial Use: Permitted (requires attribution & license notice)
+   - Repository: https://github.com/pnnbao97/VieNeu-TTS
+
+2. MuseTalk 1.5 (TMElyralab/MuseTalk)
+   - License: MIT License
+   - Commercial Use: Permitted (requires copyright & MIT notice)
+   - Repository: https://github.com/TMElyralab/MuseTalk
+   - Note on auxiliary weights:
+     * OpenAI Whisper-tiny (MIT License)
+     * StabilityAI sd-vae-ft-mse (CreativeML Open RAIL-M)
+     * DWPose / MMPose (Apache License 2.0)
+     * Face-Parsing / BiSeNet (MIT License)
+     * Verify third-party weight licenses before commercial deployment.
+
+3. LiveTalking (lipku/LiveTalking)
+   - License: Apache License 2.0
+   - Commercial Use: Permitted (requires attribution & license notice)
+   - Repository: https://github.com/lipku/LiveTalking
+
+4. Audio / DSP & Orchestration Utilities
+   - Silero VAD: MIT License
+   - FFmpeg: LGPL v2.1+ / GPL (depending on build configuration)
+   - FastAPI / Uvicorn / httpx / PyYAML: MIT / BSD-3-Clause
+   - Google GenAI Python SDK (`google-genai`): Apache License 2.0
+
+BIOMETRIC & PRIVACY COMPLIANCE NOTICE
+-------------------------------------
+Voice samples (`data/voice_ref/`) and human host videos (`data/avatar_ref/`)
+are sensitive biometric data and are excluded from Git via `.gitignore`.
+Obtain verifiable informed consent before cloning any individual's voice or
+likeness, and disclose AI-generated media in compliance with applicable laws.

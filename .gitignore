@@ -1,0 +1,44 @@
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+
+# Python virtual environments & caches
+.venv/
+venv/
+ENV/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Model weights & checkpoints
+weights/
+models/
+checkpoints/
+*.pth
+*.pt
+*.onnx
+*.safetensors
+*.bin
+*.ckpt
+
+# Raw & generated media files (biometric privacy + repo size)
+*.wav
+*.mp4
+*.m4a
+*.mp3
+*.mov
+*.avi
+*.mkv
+outputs/
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.log

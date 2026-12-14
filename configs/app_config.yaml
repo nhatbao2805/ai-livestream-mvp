@@ -1,0 +1,63 @@
+# ==============================================================================
+# AI Livestream MVP — Central Configuration
+# Unified across Phase 0 -> Phase 5 (MacBook Control + Google Colab T4 16GB)
+# ==============================================================================
+
+project:
+  name: "ai-livestream-mvp"
+  avatar_id: "host_vn_01"
+  voice_name: "user_clone"
+
+ports:
+  tts_service: 8001
+  livetalking: 8010
+  web_control: 8080
+
+audio:
+  ref_sample_rate: 48000       # VieNeu-TTS reference WAV sample rate (Hz)
+  tts_output_rate: 16000       # PCM 16-bit Mono required by MuseTalk / LiveTalking
+  channels: 1
+  target_lufs: -18.0
+  true_peak_db: -1.5
+  max_ref_seconds: 8.5
+  chunk_min_words: 8
+  chunk_max_words: 28
+
+video:
+  fps: 25                      # Locked 25 FPS (CFR) to prevent A/V sync drift
+  resolution: "720p"
+  width: 720
+  height: 720
+  muse_batch_size: 4           # Safe VRAM budget for Google Colab Free T4 (16GB)
+  fp16: true
+  max_sessions: 1
+
+webrtc:
+  ice_servers:
+    - urls:
+        - "stun:stun.l.google.com:19302"
+        - "stun:stun1.l.google.com:19302"
+  # Optional TURN fallback (uncomment & fill if behind strict corporate/4G NAT)
+  # turn_server:
+  #   urls: "turn:a.relay.metered.ca:80"
+  #   username: ""
+  #   credential: ""
+
+llm:
+  provider: "gemini"
+  model: "gemini-2.5-flash"
+  temperature: 0.7
+  max_output_tokens: 120
+  max_retries: 3
+  system_prompt: >-
+    Bạn là host livestream người Việt thân thiện, năng lượng tích cực và tự nhiên.
+    Trả lời ngắn gọn từ 1 đến 3 câu (tối đa 45 từ) bằng tiếng Việt có dấu chuẩn,
+    xưng hô tự nhiên (mình/bạn). TUYỆT ĐỐI KHÔNG dùng ký tự markdown (*, #, -, `),
+    KHÔNG dùng emoji hay ký hiệu đặc biệt vì văn bản sẽ được đọc trực tiếp bằng AI giọng nói.
+    Luôn giữ nhịp giao tiếp gần gũi như đang nói chuyện trực tiếp với khán giả.
+
+latency_targets_ms:
+  tts_ttfa: 800
+  llm_ttft: 1000
+  e2e_comment_to_speech: 2500
+  interrupt_stop: 500

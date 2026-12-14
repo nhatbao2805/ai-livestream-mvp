@@ -1,0 +1,9 @@
+# Lightweight dependencies for MacBook Local Control UI & Orchestrator
+# (No PyTorch / CUDA required on MacBook — GPU inference runs on Colab/Vast.ai)
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+httpx>=0.27.0
+pyyaml>=6.0.2
+python-dotenv>=1.0.1
+google-genai>=1.0.0
+pytest>=8.3.0
