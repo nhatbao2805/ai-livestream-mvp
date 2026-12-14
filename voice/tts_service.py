@@ -13,6 +13,7 @@ Endpoints:
 from __future__ import annotations
 
 import array
+import inspect
 import io
 import logging
 import os
@@ -238,11 +239,94 @@ def encode_wav_pcm16(pcm_bytes: bytes, sample_rate: int = 16000) -> bytes:
     return buf.getvalue()
 
 
+def _ensure_safe_hf_cache(default_dir: str = "/tmp/hf_cache") -> None:
+    """Redirect HF cache env vars away from Google Drive FUSE to avoid SafetensorError/INVALID_PROTOBUF."""
+    drive_detected = False
+    for var in ("HF_HOME", "HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"):
+        val = os.environ.get(var, "").strip()
+        if val.startswith("/content/drive"):
+            os.environ[var] = default_dir
+            drive_detected = True
+    if drive_detected:
+        for var in ("HF_HOME", "HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"):
+            val = os.environ.get(var, "").strip()
+            if not val or val.startswith("/content/drive"):
+                os.environ[var] = default_dir
+
+
+def _instantiate_vieneu(
+    vieneu_cls: Any,
+    mode: str,
+    device: str,
+    precision: str,
+) -> Any:
+    """Instantiate VieNeu supporting both upstream V3TurboVieNeuTTS and legacy/mock signatures."""
+    try:
+        sig = inspect.signature(vieneu_cls)
+        params = sig.parameters
+        has_var_kw = any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+    except (TypeError, ValueError):
+        params = {}
+        has_var_kw = True
+
+    if "backbone_device" in params and "device" not in params and not has_var_kw:
+        return vieneu_cls(mode=mode, backbone_device=device, precision=precision)
+
+    modern_kwargs: dict[str, Any] = {
+        "mode": mode,
+        "device": device,
+        "precision": precision,
+    }
+    if mode.lower() == "v3turbo" and device.lower() == "cpu":
+        if "backend" in params or has_var_kw:
+            modern_kwargs["backend"] = "onnx"
+
+    try:
+        return vieneu_cls(**modern_kwargs)
+    except TypeError:
+        if "backend" in modern_kwargs:
+            try:
+                return vieneu_cls(mode=mode, device=device, precision=precision)
+            except TypeError:
+                pass
+        return vieneu_cls(mode=mode, backbone_device=device, precision=precision)
+
+
+def _register_voice(engine: Any, voice_name: str, ref_path: Path) -> None:
+    """Register reference voice supporting both `ref_audio` (upstream vieneu) and `audio_path` (mocks/legacy)."""
+    add_voice = engine.add_voice
+    ref_str = str(ref_path)
+    try:
+        sig = inspect.signature(add_voice)
+        params = sig.parameters
+        has_var_kw = any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+    except (TypeError, ValueError):
+        params = {}
+        has_var_kw = True
+
+    if "ref_audio" in params:
+        add_voice(name=voice_name, ref_audio=ref_str)
+        return
+    if "audio_path" in params and not has_var_kw:
+        add_voice(name=voice_name, audio_path=ref_str)
+        return
+
+    try:
+        add_voice(name=voice_name, ref_audio=ref_str)
+    except TypeError:
+        add_voice(name=voice_name, audio_path=ref_str)
+
+
 def create_default_vieneu_engine(mode: str, device: str, precision: str) -> Any:
     """Instantiate real VieNeu-TTS engine from the `vieneu` PyPI package."""
+    _ensure_safe_hf_cache()
     from vieneu import Vieneu  # type: ignore[import-not-found]
 
-    return Vieneu(mode=mode, backbone_device=device, precision=precision)
+    return _instantiate_vieneu(Vieneu, mode=mode, device=device, precision=precision)
 
 
 def _infer_chunk(engine: Any, text: str, voice: str) -> Any:
@@ -361,6 +445,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
+        _ensure_safe_hf_cache()
         settings = resolve_settings()
         if settings_override:
             settings.update(settings_override)
@@ -383,7 +468,7 @@ def create_app(
         voice_loaded: Optional[str] = getattr(application.state, "voice_loaded", None)
 
         if ref_path.is_file() and hasattr(engine, "add_voice"):
-            engine.add_voice(name=voice_name, audio_path=str(ref_path))
+            _register_voice(engine, voice_name=voice_name, ref_path=ref_path)
             voice_loaded = voice_name
             logger.info("Registered voice '%s' from %s", voice_name, ref_path)
         else:

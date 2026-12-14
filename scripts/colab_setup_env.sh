@@ -42,6 +42,13 @@ else
   echo "[SKIP] Existing Python env found: $("${PY_BIN}" --version)"
 fi
 
+if "${PY_BIN}" -c "import dlib" >/dev/null 2>&1; then
+  echo "[SKIP] Prebuilt dlib already installed in ${ENV_DIR}"
+else
+  echo "[3b/6] Installing prebuilt dlib from conda-forge..."
+  "${MICROMAMBA_BIN}" install -y -p "${ENV_DIR}" -c conda-forge dlib
+fi
+
 echo "[4/6] Ensuring PyTorch 2.1.2+cu121 & OpenMMLab prebuilt wheels..."
 if "${PY_BIN}" -c "import torch, mmcv, mmdet, mmpose" >/dev/null 2>&1; then
   echo "[SKIP] PyTorch & OpenMMLab already installed."
@@ -109,6 +116,22 @@ else
   echo "[WARN] Voice requirements file not found at ${VOICE_REQ}; skipping."
 fi
 
+echo "[5b/6] Installing LiveTalking runtime pip dependencies..."
+"${PY_BIN}" -m pip install -q --no-cache-dir -c "${CONSTRAINTS_FILE}" \
+  face_recognition \
+  face-alignment \
+  flask \
+  flask-sockets \
+  gevent \
+  edge-tts \
+  websockets \
+  configargparse \
+  pydub \
+  av \
+  loguru \
+  openai \
+  dashscope
+
 echo "[6/6] Verifying imports inside ${PY_BIN}..."
-"${PY_BIN}" -c "import numpy, cv2, torch, mmcv, mmdet, mmpose, aiortc, diffusers, transformers, vieneu; print('CUDA:', torch.cuda.is_available(), 'numpy:', numpy.__version__, 'cv2:', cv2.__version__, 'mmcv:', mmcv.__version__, 'diffusers:', diffusers.__version__, 'transformers:', transformers.__version__)"
+"${PY_BIN}" -c "import numpy, cv2, torch, mmcv, mmdet, mmpose, aiortc, diffusers, transformers, vieneu, dlib, flask, gevent; print('CUDA:', torch.cuda.is_available(), 'numpy:', numpy.__version__, 'cv2:', cv2.__version__, 'mmcv:', mmcv.__version__, 'diffusers:', diffusers.__version__, 'transformers:', transformers.__version__)"
 echo "[DONE] Colab Python 3.10 environment ready at ${ENV_DIR}"

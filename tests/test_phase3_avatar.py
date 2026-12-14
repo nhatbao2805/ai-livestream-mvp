@@ -705,6 +705,194 @@ with (avatar_dir / "mask_coords_list.pkl").open("wb") as fh:
     assert report_2["full_imgs_count"] == 2
 
 
+def test_find_genavatar_script_discovers_avatars_musetalk_and_sets_pythonpath(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Confirm find_genavatar_script() discovers avatars/musetalk/genavatar.py and run_genavatar sets PYTHONPATH."""
+    lt_dir = tmp_path / "LiveTalking"
+    script_path = lt_dir / "avatars" / "musetalk" / "genavatar.py"
+    script_path.parent.mkdir(parents=True, exist_ok=True)
+    # Also place an unrelated wav2lip genavatar.py to ensure it is not chosen over musetalk
+    wav2lip_script = lt_dir / "avatars" / "wav2lip" / "genavatar.py"
+    wav2lip_script.parent.mkdir(parents=True, exist_ok=True)
+    wav2lip_script.write_text("# wav2lip\n", encoding="utf-8")
+
+    # Top-level module inside LiveTalking to verify PYTHONPATH includes livetalking_dir
+    (lt_dir / "lt_root_marker.py").write_text("MARKER = 'ok'\n", encoding="utf-8")
+    script_path.write_text(
+        """
+import argparse
+import os
+import pickle
+from pathlib import Path
+import lt_root_marker
+
+assert lt_root_marker.MARKER == "ok"
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--video_path", required=True)
+parser.add_argument("--avatar_id", required=True)
+parser.add_argument("--bbox_shift", type=int, default=0)
+args = parser.parse_args()
+
+avatar_dir = Path("data") / "avatars" / args.avatar_id
+full_imgs = avatar_dir / "full_imgs"
+full_imgs.mkdir(parents=True, exist_ok=True)
+(full_imgs / "00000000.png").write_bytes(b"PNG")
+with (avatar_dir / "coords.pkl").open("wb") as fh:
+    pickle.dump([(0, 0, 10, 10)], fh)
+(avatar_dir / "pythonpath.txt").write_text(os.environ.get("PYTHONPATH", ""), encoding="utf-8")
+""",
+        encoding="utf-8",
+    )
+
+    found = preprocess_video.find_genavatar_script(lt_dir)
+    assert found == script_path
+
+    # Run genavatar with pre-existing PYTHONPATH and verify both entries are preserved
+    fake_video = tmp_path / "processed.mp4"
+    fake_video.write_bytes(b"FAKE_MP4")
+    monkeypatch.setenv("PYTHONPATH", "/existing/custom/path")
+
+    info = preprocess_video.run_genavatar(
+        fake_video,
+        avatar_id="host_vn_01",
+        livetalking_dir=lt_dir,
+        bbox_shift=0,
+    )
+    assert info["script_path"] == str(script_path)
+    assert info["has_coords_pkl"] is True
+    assert info["full_imgs_count"] == 1
+
+    recorded_pp = (lt_dir / "data" / "avatars" / "host_vn_01" / "pythonpath.txt").read_text(
+        encoding="utf-8"
+    )
+    assert str(lt_dir) in recorded_pp
+    assert "/existing/custom/path" in recorded_pp
+
+    # Recursive fallback: genavatar.py under a directory whose name contains "musetalk" (case-insensitive)
+    lt_recursive = tmp_path / "LiveTalkingRecursive"
+    other_gen = lt_recursive / "avatars" / "ultralight" / "genavatar.py"
+    other_gen.parent.mkdir(parents=True, exist_ok=True)
+    other_gen.write_text("# other\n", encoding="utf-8")
+
+    nested_musetalk = lt_recursive / "custom" / "MuseTalk_v15" / "genavatar.py"
+    nested_musetalk.parent.mkdir(parents=True, exist_ok=True)
+    nested_musetalk.write_text("# musetalk\n", encoding="utf-8")
+
+    assert preprocess_video.find_genavatar_script(lt_recursive) == nested_musetalk
+
+
+def test_run_genavatar_auto_detects_modern_and_legacy_flag_styles(
+    tmp_path: Path,
+) -> None:
+    """Confirm run_genavatar() supports both modern `--file` and legacy `--video_path` CLI flags."""
+    fake_video = tmp_path / "processed.mp4"
+    fake_video.write_bytes(b"FAKE_MP4")
+
+    # 1. Modern LiveTalking/avatars/musetalk/genavatar.py (--file, --avatar_id, --save_path, --version, --bbox_shift)
+    lt_modern = tmp_path / "LiveTalkingModern"
+    modern_script = lt_modern / "avatars" / "musetalk" / "genavatar.py"
+    modern_script.parent.mkdir(parents=True, exist_ok=True)
+    modern_script.write_text(
+        """
+import argparse
+import json
+import pickle
+from pathlib import Path
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--file", required=True)
+parser.add_argument("--avatar_id", required=True)
+parser.add_argument("--save_path", required=True)
+parser.add_argument("--version", default="v15")
+parser.add_argument("--bbox_shift", type=int, default=0)
+args = parser.parse_args()
+
+avatar_dir = Path(args.save_path) / args.avatar_id
+full_imgs = avatar_dir / "full_imgs"
+full_imgs.mkdir(parents=True, exist_ok=True)
+(full_imgs / "00000000.png").write_bytes(b"PNG_MODERN")
+with (avatar_dir / "coords.pkl").open("wb") as fh:
+    pickle.dump([(0, 0, 10, 10)], fh)
+(avatar_dir / "args.json").write_text(
+    json.dumps(vars(args)), encoding="utf-8"
+)
+""",
+        encoding="utf-8",
+    )
+
+    modern_info = preprocess_video.run_genavatar(
+        fake_video,
+        avatar_id="host_modern",
+        livetalking_dir=lt_modern,
+        bbox_shift=3,
+    )
+    assert modern_info["script_path"] == str(modern_script)
+    assert modern_info["has_coords_pkl"] is True
+    assert modern_info["full_imgs_count"] == 1
+
+    modern_args = json.loads(
+        (lt_modern / "data" / "avatars" / "host_modern" / "args.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert modern_args["file"] == str(fake_video.resolve())
+    assert modern_args["avatar_id"] == "host_modern"
+    assert modern_args["save_path"] == str(lt_modern / "data" / "avatars")
+    assert modern_args["version"] == "v15"
+    assert modern_args["bbox_shift"] == 3
+
+    # 2. Legacy LiveTalking/genavatar_musetalk.py (--video_path, --avatar_id, --bbox_shift)
+    lt_legacy = tmp_path / "LiveTalkingLegacy"
+    legacy_script = lt_legacy / "genavatar_musetalk.py"
+    legacy_script.parent.mkdir(parents=True, exist_ok=True)
+    legacy_script.write_text(
+        """
+import argparse
+import json
+import pickle
+from pathlib import Path
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--video_path", required=True)
+parser.add_argument("--avatar_id", required=True)
+parser.add_argument("--bbox_shift", type=int, default=0)
+args = parser.parse_args()
+
+avatar_dir = Path("data") / "avatars" / args.avatar_id
+full_imgs = avatar_dir / "full_imgs"
+full_imgs.mkdir(parents=True, exist_ok=True)
+(full_imgs / "00000000.png").write_bytes(b"PNG_LEGACY")
+with (avatar_dir / "coords.pkl").open("wb") as fh:
+    pickle.dump([(0, 0, 10, 10)], fh)
+(avatar_dir / "args.json").write_text(
+    json.dumps(vars(args)), encoding="utf-8"
+)
+""",
+        encoding="utf-8",
+    )
+
+    legacy_info = preprocess_video.run_genavatar(
+        fake_video,
+        avatar_id="host_legacy",
+        livetalking_dir=lt_legacy,
+        bbox_shift=-2,
+    )
+    assert legacy_info["script_path"] == str(legacy_script)
+    assert legacy_info["has_coords_pkl"] is True
+    assert legacy_info["full_imgs_count"] == 1
+
+    legacy_args = json.loads(
+        (lt_legacy / "data" / "avatars" / "host_legacy" / "args.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert legacy_args["video_path"] == str(fake_video.resolve())
+    assert legacy_args["avatar_id"] == "host_legacy"
+    assert legacy_args["bbox_shift"] == -2
+
+
 # ---------------------------------------------------------------------------
 # 4. notebooks/colab_livestream_demo.ipynb — JSON, 8 cells, AST & markers
 # ---------------------------------------------------------------------------
@@ -759,6 +947,26 @@ def test_colab_notebook_structure_ast_and_required_markers() -> None:
     ]
     for marker in required_markers:
         assert marker in all_code, f"Notebook missing required marker: {marker!r}"
+
+    # Verify Colab daemon & environment isolation fixes in Cells 6, 7, 8
+    cell6_src = "".join(code_cells[5].get("source", []))
+    assert 'shutil.which("python3")' in cell6_src
+    assert "/tmp/hf_cache" in cell6_src
+    assert "HF_HUB_CACHE" in cell6_src
+    assert "start_new_session=True" in cell6_src
+    assert "stdin=subprocess.DEVNULL" in cell6_src
+    assert "close_fds=True" in cell6_src
+
+    cell7_src = "".join(code_cells[6].get("source", []))
+    assert "/content/envs/livetalking/bin/python" in cell7_src
+    assert "start_new_session=True" in cell7_src
+    assert "stdin=subprocess.DEVNULL" in cell7_src
+    assert "close_fds=True" in cell7_src
+
+    cell8_src = "".join(code_cells[7].get("source", []))
+    assert cell8_src.count("start_new_session=True") >= 2
+    assert cell8_src.count("stdin=subprocess.DEVNULL") >= 2
+    assert cell8_src.count("close_fds=True") >= 2
 
 
 # ---------------------------------------------------------------------------

@@ -18,7 +18,12 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from voice.tts_service import create_app, resample_48k_to_16k
+from voice.tts_service import (
+    _ensure_safe_hf_cache,
+    _instantiate_vieneu,
+    create_app,
+    resample_48k_to_16k,
+)
 
 
 class MockVieneuEngine:
@@ -433,5 +438,84 @@ def test_voice_cli_runner_end_to_end_10_cases(
                 assert wf.getnchannels() == 1
                 assert wf.getsampwidth() == 2
                 assert wf.getnframes() > 0
+
+
+def test_instantiate_vieneu_supports_v3turbo_and_legacy_signatures() -> None:
+    """Confirm _instantiate_vieneu handles upstream V3TurboVieNeuTTS and legacy backbone_device."""
+    captured_modern: dict[str, Any] = {}
+
+    def modern_vieneu(mode: str = "standard", **kwargs: Any) -> dict[str, Any]:
+        captured_modern["mode"] = mode
+        captured_modern.update(kwargs)
+        return captured_modern
+
+    res_modern = _instantiate_vieneu(modern_vieneu, mode="v3turbo", device="cpu", precision="int8")
+    assert res_modern == {
+        "mode": "v3turbo",
+        "device": "cpu",
+        "backend": "onnx",
+        "precision": "int8",
+    }
+
+    captured_legacy: dict[str, Any] = {}
+
+    class LegacyVieneu:
+        def __init__(self, mode: str, backbone_device: str, precision: str) -> None:
+            captured_legacy["mode"] = mode
+            captured_legacy["backbone_device"] = backbone_device
+            captured_legacy["precision"] = precision
+
+    _instantiate_vieneu(LegacyVieneu, mode="v3turbo", device="cpu", precision="int8")
+    assert captured_legacy == {
+        "mode": "v3turbo",
+        "backbone_device": "cpu",
+        "precision": "int8",
+    }
+
+
+def test_lifespan_add_voice_supports_ref_audio_signature(tmp_path: Path) -> None:
+    """Confirm lifespan voice registration passes `ref_audio` for upstream vieneu engines."""
+    ref_wav = tmp_path / "ref_clean.wav"
+    _create_dummy_wav(ref_wav)
+
+    class UpstreamVieneuEngine:
+        def __init__(self) -> None:
+            self.registered: list[tuple[str, str]] = []
+
+        def add_voice(self, name: str, ref_audio: str) -> None:
+            self.registered.append((name, ref_audio))
+
+        def infer(self, text: str, voice: str = "user_clone") -> list[float]:
+            return [0.0] * 4800
+
+    engine = UpstreamVieneuEngine()
+    app = create_app(
+        tts_engine=engine,
+        settings_override={
+            "voice_ref_path": str(ref_wav),
+            "voice_name": "user_clone",
+        },
+    )
+    with TestClient(app) as client:
+        resp = client.get("/health")
+        assert resp.status_code == 200
+        assert resp.json()["voice_loaded"] == "user_clone"
+
+    assert engine.registered == [("user_clone", str(ref_wav))]
+
+
+def test_ensure_safe_hf_cache_redirects_drive_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    """HF cache env vars pointing to /content/drive must redirect to /tmp/hf_cache."""
+    monkeypatch.setenv("HF_HOME", "/content/drive/MyDrive/ai-livestream-cache/hf_cache")
+    monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+    monkeypatch.setenv("HUGGINGFACE_HUB_CACHE", "/content/drive/MyDrive/ai-livestream-cache/hf_cache")
+
+    _ensure_safe_hf_cache()
+
+    import os
+
+    assert os.environ["HF_HOME"] == "/tmp/hf_cache"
+    assert os.environ["HF_HUB_CACHE"] == "/tmp/hf_cache"
+    assert os.environ["HUGGINGFACE_HUB_CACHE"] == "/tmp/hf_cache"
 
 

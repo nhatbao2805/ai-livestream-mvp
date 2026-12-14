@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 from fractions import Fraction
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -109,11 +110,13 @@ def _run_subprocess(
     step_name: str,
     *,
     cwd: Path | None = None,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     try:
         result = subprocess.run(
             cmd,
             cwd=str(cwd) if cwd is not None else None,
+            env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -340,7 +343,7 @@ def validate_processed_video(
 
 
 def find_genavatar_script(livetalking_dir: Path) -> Path:
-    """Locate genavatar_musetalk.py inside LiveTalking (root, musetalk/, or recursive)."""
+    """Locate MuseTalk genavatar script inside LiveTalking."""
     root = Path(livetalking_dir)
     if not root.is_dir():
         raise VideoPreprocessError(
@@ -350,6 +353,7 @@ def find_genavatar_script(livetalking_dir: Path) -> Path:
     direct_candidates = [
         root / "genavatar_musetalk.py",
         root / "musetalk" / "genavatar_musetalk.py",
+        root / "avatars" / "musetalk" / "genavatar.py",
     ]
     for candidate in direct_candidates:
         if candidate.is_file():
@@ -359,18 +363,46 @@ def find_genavatar_script(livetalking_dir: Path) -> Path:
     if recursive_matches:
         return recursive_matches[0]
 
+    recursive_musetalk_genavatar = sorted(
+        p
+        for p in root.rglob("genavatar.py")
+        if p.is_file() and "musetalk" in p.parent.name.lower()
+    )
+    if recursive_musetalk_genavatar:
+        return recursive_musetalk_genavatar[0]
+
     raise VideoPreprocessError(
-        f"genavatar_musetalk.py not found under {root} "
-        "(checked root, musetalk/, and recursive search)."
+        f"genavatar_musetalk.py / avatars/musetalk/genavatar.py not found under {root} "
+        "(checked root, musetalk/, avatars/musetalk/, and recursive search)."
     )
 
 
-def _detect_genavatar_flags(script_path: Path, livetalking_dir: Path) -> set[str] | None:
-    """Inspect --help output of genavatar_musetalk.py to see supported optional flags."""
+def _build_livetalking_env(livetalking_dir: Path) -> dict[str, str]:
+    """Build subprocess env with livetalking_dir prepended to PYTHONPATH."""
+    env = os.environ.copy()
+    lt_path = str(livetalking_dir)
+    existing_pythonpath = env.get("PYTHONPATH", "")
+    if existing_pythonpath:
+        parts = existing_pythonpath.split(os.pathsep)
+        if lt_path not in parts:
+            env["PYTHONPATH"] = os.pathsep.join([lt_path, existing_pythonpath])
+    else:
+        env["PYTHONPATH"] = lt_path
+    return env
+
+
+def _detect_genavatar_flags(
+    script_path: Path,
+    livetalking_dir: Path,
+    *,
+    env: dict[str, str] | None = None,
+) -> set[str] | None:
+    """Inspect --help output of genavatar script to see supported optional flags."""
     try:
         probe = subprocess.run(
             [sys.executable, str(script_path), "--help"],
             cwd=str(livetalking_dir),
+            env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -384,10 +416,27 @@ def _detect_genavatar_flags(script_path: Path, livetalking_dir: Path) -> set[str
         return None
 
     supported: set[str] = set()
-    for flag in ("--video_path", "--avatar_id", "--bbox_shift"):
+    for flag in (
+        "--file",
+        "--video_path",
+        "--avatar_id",
+        "--save_path",
+        "--version",
+        "--bbox_shift",
+    ):
         if flag in help_text:
             supported.add(flag)
     return supported or None
+
+
+def _is_modern_genavatar(script_path: Path, supported_flags: set[str] | None) -> bool:
+    """Determine whether genavatar script uses modern `--file` flags or legacy `--video_path`."""
+    if supported_flags is not None:
+        if "--file" in supported_flags and "--video_path" not in supported_flags:
+            return True
+        if "--video_path" in supported_flags:
+            return False
+    return script_path.name == "genavatar.py"
 
 
 def run_genavatar(
@@ -397,7 +446,7 @@ def run_genavatar(
     livetalking_dir: Path,
     bbox_shift: int = 0,
 ) -> dict[str, Any]:
-    """Run LiveTalking's genavatar_musetalk.py and verify generated avatar cache."""
+    """Run LiveTalking's MuseTalk genavatar script and verify generated avatar cache."""
     lt_dir = Path(livetalking_dir)
     script_path = find_genavatar_script(lt_dir)
     resolved_video = Path(video_path).resolve()
@@ -406,19 +455,39 @@ def run_genavatar(
             f"Processed video not found for genavatar: {resolved_video}"
         )
 
-    supported_flags = _detect_genavatar_flags(script_path, lt_dir)
-    cmd = [
-        sys.executable,
-        str(script_path),
-        "--video_path",
-        str(resolved_video),
-        "--avatar_id",
-        avatar_id,
-    ]
-    if supported_flags is None or "--bbox_shift" in supported_flags:
-        cmd.extend(["--bbox_shift", str(bbox_shift)])
+    env = _build_livetalking_env(lt_dir)
+    supported_flags = _detect_genavatar_flags(script_path, lt_dir, env=env)
+    modern = _is_modern_genavatar(script_path, supported_flags)
 
-    _run_subprocess(cmd, "LiveTalking genavatar_musetalk.py", cwd=lt_dir)
+    if modern:
+        save_path = lt_dir / "data" / "avatars"
+        cmd = [
+            sys.executable,
+            str(script_path),
+            "--file",
+            str(resolved_video),
+            "--avatar_id",
+            avatar_id,
+        ]
+        if supported_flags is None or "--save_path" in supported_flags:
+            cmd.extend(["--save_path", str(save_path)])
+        if supported_flags is None or "--version" in supported_flags:
+            cmd.extend(["--version", "v15"])
+        if supported_flags is None or "--bbox_shift" in supported_flags:
+            cmd.extend(["--bbox_shift", str(bbox_shift)])
+    else:
+        cmd = [
+            sys.executable,
+            str(script_path),
+            "--video_path",
+            str(resolved_video),
+            "--avatar_id",
+            avatar_id,
+        ]
+        if supported_flags is None or "--bbox_shift" in supported_flags:
+            cmd.extend(["--bbox_shift", str(bbox_shift)])
+
+    _run_subprocess(cmd, f"LiveTalking {script_path.name}", cwd=lt_dir, env=env)
 
     cache_info = inspect_avatar_cache(lt_dir, avatar_id)
     if not cache_info["exists"]:
