@@ -1,40 +1,220 @@
-THIRD-PARTY SOFTWARE LICENSES AND ATTRIBUTIONS
-==============================================
+================================================================================
+THIRD-PARTY LICENSES & COMMERCIAL COMPLIANCE NOTICE
+Project: ai-livestream-mvp (AI Real-time Livestream 2D Talking Head)
+================================================================================
 
-This project ("ai-livestream-mvp") integrates or interfaces with the following
-open-source components. When distributing or commercializing builds based on
-this repository, preserve the respective copyright notices and license texts.
+This file documents the third-party models, open-source repositories, Python
+packages, system binaries, and fonts used by `ai-livestream-mvp`, together with
+their license terms and commercial compliance notes.
 
-1. VieNeu-TTS (pnnbao97/VieNeu-TTS — PyPI package: `vieneu`)
-   - License: Apache License 2.0
-   - Commercial Use: Permitted (requires attribution & license notice)
-   - Repository: https://github.com/pnnbao97/VieNeu-TTS
+All core AI models, inference repositories, Python libraries, and fonts selected
+for this project use permissive, commercially friendly licenses (MIT, Apache-2.0,
+BSD, ISC, or SIL OFL 1.1).
 
-2. MuseTalk 1.5 (TMElyralab/MuseTalk)
-   - License: MIT License
-   - Commercial Use: Permitted (requires copyright & MIT notice)
-   - Repository: https://github.com/TMElyralab/MuseTalk
-   - Note on auxiliary weights:
-     * OpenAI Whisper-tiny (MIT License)
-     * StabilityAI sd-vae-ft-mse (CreativeML Open RAIL-M)
-     * DWPose / MMPose (Apache License 2.0)
-     * Face-Parsing / BiSeNet (MIT License)
-     * Verify third-party weight licenses before commercial deployment.
+--------------------------------------------------------------------------------
+1. EXPLICITLY EXCLUDED NON-COMMERCIAL / RESTRICTED PACKAGES
+--------------------------------------------------------------------------------
+To preserve commercial viability, the following popular talking-head / TTS
+packages are EXPLICITLY EXCLUDED from this repository and runtime stack:
 
-3. LiveTalking (lipku/LiveTalking)
-   - License: Apache License 2.0
-   - Commercial Use: Permitted (requires attribution & license notice)
-   - Repository: https://github.com/lipku/LiveTalking
+  - Wav2Lip (non-commercial research-only license) — EXCLUDED
+  - SadTalker (non-commercial / restricted model weights & components) — EXCLUDED
+  - Coqui XTTS-v2 (Coqui Public Model License / CPML, non-commercial) — EXCLUDED
 
-4. Audio / DSP & Orchestration Utilities
-   - Silero VAD: MIT License
-   - FFmpeg: LGPL v2.1+ / GPL (depending on build configuration)
-   - FastAPI / Uvicorn / httpx / PyYAML: MIT / BSD-3-Clause
-   - Google GenAI Python SDK (`google-genai`): Apache License 2.0
+--------------------------------------------------------------------------------
+2. THIRD-PARTY AI MODELS & CORE REPOSITORIES
+--------------------------------------------------------------------------------
 
-BIOMETRIC & PRIVACY COMPLIANCE NOTICE
--------------------------------------
-Voice samples (`data/voice_ref/`) and human host videos (`data/avatar_ref/`)
-are sensitive biometric data and are excluded from Git via `.gitignore`.
-Obtain verifiable informed consent before cloning any individual's voice or
-likeness, and disclose AI-generated media in compliance with applicable laws.
+1. MuseTalk 1.5
+   - Source   : https://github.com/TMElyralab/MuseTalk
+                https://huggingface.co/TMElyralab/MuseTalk (musetalkV15)
+   - License  : MIT License
+   - Copyright: Copyright (c) Tencent Music Entertainment Lyra Lab (TMElyralab)
+   - Usage    : Real-time 2D lip-sync UNet inference (FP16). Commercially permitted.
+
+2. LiveTalking
+   - Source   : https://github.com/lipku/LiveTalking
+   - License  : Apache License 2.0
+   - Copyright: Copyright (c) lipku and LiveTalking contributors
+   - Usage    : Real-time WebRTC/RTMP talking-head streaming server. Commercially
+                permitted; retain original NOTICE / Apache-2.0 text on distribution.
+
+3. VieNeu-TTS (`vieneu`, Open-Source v2/v3)
+   - Source   : https://github.com/pnnbao97/VieNeu-TTS
+                https://pypi.org/project/vieneu/
+   - License  : Apache License 2.0
+   - Copyright: Copyright (c) pnnbao97 and VieNeu-TTS contributors
+   - Usage    : Vietnamese zero-shot voice cloning & TTS (v3turbo ONNX / PyTorch).
+                Commercially permitted for open-source v2/v3 weights/package.
+                (Note: VieNeu v4 Cloud API is a separate commercial service.)
+
+4. SD-VAE-ft-mse
+   - Source   : https://huggingface.co/stabilityai/sd-vae-ft-mse
+   - License  : MIT License
+   - Copyright: Copyright (c) Stability AI
+   - Usage    : 256x256 face latent VAE encoder/decoder used by MuseTalk 1.5.
+
+5. Whisper-tiny
+   - Source   : https://huggingface.co/openai/whisper-tiny
+                https://github.com/openai/whisper
+   - License  : MIT License
+   - Copyright: Copyright (c) OpenAI
+   - Usage    : Audio feature encoder for MuseTalk 1.5 lip-sync conditioning.
+
+6. DWPose
+   - Source   : https://github.com/IDEA-Research/DWPose
+                https://huggingface.co/yzd-v/DWPose
+   - License  : Apache License 2.0
+   - Copyright: Copyright (c) IDEA Research
+   - Usage    : Facial landmark and upper-body pose extraction for avatar prep.
+
+7. BiSeNet / face-parsing.PyTorch
+   - Source   : https://github.com/zllrunning/face-parsing.PyTorch
+                https://huggingface.co/ManyOtherFunctions/face-parse-bisent
+   - License  : MIT License
+   - Copyright: Copyright (c) zllrunning (face-parsing.PyTorch)
+   - Usage    : Face/mouth region semantic segmentation for MuseTalk blending
+                (uses PyTorch ResNet-18 backbone weights, BSD-3-Clause).
+
+8. Silero VAD
+   - Source   : https://github.com/snakers4/silero-vad
+   - License  : MIT License
+   - Copyright: Copyright (c) Silero Team
+   - Usage    : Voice Activity Detection for Phase 1 reference audio trimming.
+
+--------------------------------------------------------------------------------
+3. THIRD-PARTY PYTHON PACKAGES
+--------------------------------------------------------------------------------
+
+- soe-vinorm
+  Source : https://pypi.org/project/soe-vinorm/
+  License: MIT License (permissive Vietnamese text normalization)
+
+- FastAPI
+  Source : https://github.com/fastapi/fastapi
+  License: MIT License (Copyright (c) Sebastián Ramírez)
+
+- Uvicorn
+  Source : https://github.com/encode/uvicorn
+  License: BSD-3-Clause License (Copyright (c) Encode OSS Ltd.)
+
+- httpx
+  Source : https://github.com/encode/httpx
+  License: BSD-3-Clause License (Copyright (c) Encode OSS Ltd.)
+
+- aiortc
+  Source : https://github.com/aiortc/aiortc
+  License: BSD-3-Clause License (Copyright (c) Jeremy Lainé)
+
+- google-genai (Google Gen AI Python SDK)
+  Source : https://github.com/googleapis/python-genai
+  License: Apache License 2.0 (Copyright (c) Google LLC)
+  Note   : When moving to commercial production, use Gemini API Paid Tier so
+           customer prompts/data are governed by commercial data terms.
+
+- OpenMMLab Ecosystem (`openmim`, `mmengine`, `mmcv`, `mmdet`, `mmpose`)
+  Source : https://github.com/open-mmlab
+  License: Apache License 2.0 (Copyright (c) OpenMMLab)
+
+- Additional Runtime & Utility Python Packages:
+  * PyTorch, torchvision, torchaudio         — BSD-3-Clause License
+  * diffusers, transformers, accelerate,
+    huggingface-hub (Hugging Face)           — Apache License 2.0
+  * aiohttp, aiohttp-cors                    — Apache License 2.0
+  * opencv-python / opencv-python-headless   — Apache License 2.0
+  * numpy, scipy, soundfile, omegaconf,
+    python-dotenv                            — BSD-3-Clause License
+  * imageio, imageio-ffmpeg                  — BSD-2-Clause License
+  * pydantic, PyYAML, pytest, einops, gdown  — MIT License
+  * resampy, librosa                         — ISC License
+
+--------------------------------------------------------------------------------
+4. SYSTEM BINARIES & INFRASTRUCTURE TOOLS
+--------------------------------------------------------------------------------
+
+1. cloudflared
+   - Source   : https://github.com/cloudflare/cloudflared
+   - License  : Apache License 2.0
+   - Copyright: Copyright (c) Cloudflare, Inc.
+   - Usage    : HTTPS tunnel binary for demo/dev exposure. For commercial
+                production, replace Quick Tunnels with a dedicated domain +
+                reverse proxy / TURN server.
+
+2. FFmpeg / ffprobe
+   - Source   : https://ffmpeg.org/
+   - License  : LGPL v2.1+ (with optional GPL v2+ components such as libx264
+                depending on the host OS build)
+   - Usage    : Invoked strictly as an external CLI subprocess for audio/video
+                preprocessing (`scripts/preprocess_audio.py`,
+                `scripts/preprocess_video.py`). If redistributing FFmpeg
+                binaries, comply with the corresponding LGPL/GPL build terms.
+
+3. espeak-ng
+   - Source   : https://github.com/espeak-ng/espeak-ng
+   - License  : GNU General Public License v3.0 (GPL-3.0)
+   - Usage    : System phonemizer invoked as a separate OS process/CLI on the
+                inference server. Running as an isolated server-side process for
+                SaaS does not trigger copyleft distribution of web/app code;
+                however, if bundling offline binaries for client distribution,
+                audit GPL-3.0 obligations or swap to an MIT/Apache phonemizer.
+
+4. micromamba (optional Colab / Vast.ai environment bootstrapper)
+   - Source   : https://github.com/mamba-org/mamba
+   - License  : BSD-3-Clause License
+   - Usage    : Provisioning isolated Python 3.10 runtime on Linux GPU hosts.
+
+--------------------------------------------------------------------------------
+5. FONTS
+--------------------------------------------------------------------------------
+
+- Be Vietnam Pro
+  Source   : https://fonts.google.com/specimen/Be+Vietnam+Pro
+             https://github.com/bettergui/BeVietnamPro
+  License  : SIL Open Font License 1.1 (SIL OFL-1.1)
+  Copyright: Copyright (c) BetterGUI (Gabriel Lam, VietAnh Nguyen, Tony Le)
+  Usage    : Web Control UI Vietnamese-first typography (`web/index.html`).
+             Freely usable for commercial and non-commercial digital products.
+
+--------------------------------------------------------------------------------
+6. STANDARD LICENSE TEXT REFERENCES
+--------------------------------------------------------------------------------
+
+- MIT License:
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions: The above copyright
+  notice and this permission notice shall be included in all copies or
+  substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS",
+  WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.
+
+- Apache License 2.0:
+  Full text: https://www.apache.org/licenses/LICENSE-2.0
+  Permits commercial use, modification, distribution, and patent use; requires
+  preservation of copyright, license, and NOTICE files, and indication of
+  significant changes.
+
+- BSD-3-Clause License:
+  Full text: https://opensource.org/licenses/BSD-3-Clause
+  Permits commercial use, modification, and redistribution provided copyright
+  notice, conditions, and disclaimer are retained and contributor names are not
+  used for endorsement without permission.
+
+- SIL Open Font License 1.1 (OFL-1.1):
+  Full text: https://openfontlicense.org/open-font-license-official-text/
+  Permits commercial use, embedding, and bundling of the font software provided
+  the font itself is not sold standalone and the OFL notice is preserved.
+
+--------------------------------------------------------------------------------
+7. ADDITIONAL COMMERCIAL DEPLOYMENT OBLIGATIONS (SEE docs/PLAN.md §3)
+--------------------------------------------------------------------------------
+1. Do not run commercial production workloads on Google Colab Free or Cloudflare
+   Quick Tunnels; deploy on paid GPU infrastructure (e.g. Vast.ai / RunPod via
+   `deploy/vastai_start.sh`) with a custom domain and TURN server.
+2. Biometric voice and face cloning requires explicit, verifiable consent from
+   the individual depicted, transparent "AI-generated" disclosure, encrypted
+   reference storage, and deletion on request.
+3. Use Gemini API Paid Tier for commercial customer traffic.
+================================================================================
