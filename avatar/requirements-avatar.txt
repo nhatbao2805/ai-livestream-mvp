@@ -31,17 +31,17 @@ aiohttp-cors
 resampy
 
 # --- MuseTalk 1.5 Diffusion / VAE / Whisper runtime ---
-diffusers
-transformers
-accelerate
+diffusers>=0.27.2,<0.33.0
+transformers>=4.39.2,<4.47.0
+accelerate>=0.28.0,<1.2.0
 einops
 omegaconf
 
 # --- Video, Image & Audio I/O ---
-opencv-python-headless
+opencv-python-headless>=4.8.0,<4.12.0
 imageio
 imageio-ffmpeg
-huggingface-hub
+huggingface-hub>=0.25.0,<0.37.0
 gdown
 soundfile
 librosa

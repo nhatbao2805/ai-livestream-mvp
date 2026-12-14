@@ -42,24 +42,28 @@ else
   echo "[SKIP] Existing Python env found: $("${PY_BIN}" --version)"
 fi
 
-echo "[4/6] Installing PyTorch 2.1.2+cu121 & OpenMMLab prebuilt wheels..."
-"${PY_BIN}" -m pip install -q --no-cache-dir -U pip wheel "setuptools<70" cython "numpy>=1.24.0,<2.0.0"
+echo "[4/6] Ensuring PyTorch 2.1.2+cu121 & OpenMMLab prebuilt wheels..."
+if "${PY_BIN}" -c "import torch, mmcv, mmdet, mmpose" >/dev/null 2>&1; then
+  echo "[SKIP] PyTorch & OpenMMLab already installed."
+else
+  "${PY_BIN}" -m pip install -q --no-cache-dir -U pip wheel "setuptools<70" cython "numpy>=1.24.0,<2.0.0"
 
-"${PY_BIN}" -m pip install -q --no-cache-dir \
-  torch==2.1.2 \
-  torchvision==0.16.2 \
-  torchaudio==2.1.2 \
-  --index-url https://download.pytorch.org/whl/cu121
+  "${PY_BIN}" -m pip install -q --no-cache-dir \
+    torch==2.1.2 \
+    torchvision==0.16.2 \
+    torchaudio==2.1.2 \
+    --index-url https://download.pytorch.org/whl/cu121
 
-"${PY_BIN}" -m pip install -q --no-cache-dir openmim mmengine==0.10.4
-"${PY_BIN}" -m pip install -q --no-cache-dir --no-build-isolation \
-  mmcv==2.1.0 \
-  -f https://download.openmmlab.com/mmcv/dist/cu121/torch2.1/index.html
-"${PY_BIN}" -m pip install -q --no-cache-dir --no-build-isolation \
-  mmdet==3.2.0 \
-  mmpose==1.3.2
+  "${PY_BIN}" -m pip install -q --no-cache-dir openmim mmengine==0.10.4
+  "${PY_BIN}" -m pip install -q --no-cache-dir --no-build-isolation \
+    mmcv==2.1.0 \
+    -f https://download.openmmlab.com/mmcv/dist/cu121/torch2.1/index.html
+  "${PY_BIN}" -m pip install -q --no-cache-dir --no-build-isolation \
+    mmdet==3.2.0 \
+    mmpose==1.3.2
+fi
 
-echo "[5/6] Installing remaining avatar & voice dependencies (numpy<2.0, pinned torch/mmcv)..."
+echo "[5/6] Installing remaining avatar & voice dependencies (numpy<2.0, pinned torch/mmcv/hf/cv2)..."
 FILTERED_AVATAR_REQ="/tmp/requirements-avatar-filtered.txt"
 CONSTRAINTS_FILE="/tmp/colab-livetalking-constraints.txt"
 
@@ -73,13 +77,30 @@ mmengine==0.10.4
 mmcv==2.1.0
 mmdet==3.2.0
 mmpose==1.3.2
+diffusers>=0.27.2,<0.33.0
+transformers>=4.39.2,<4.47.0
+accelerate>=0.28.0,<1.2.0
+huggingface-hub>=0.25.0,<0.37.0
+opencv-python>=4.8.0,<4.12.0
+opencv-python-headless>=4.8.0,<4.12.0
 EOF
 
 if [ -f "${AVATAR_REQ}" ]; then
   grep -Ev '^[[:space:]]*(#|$|openmim|mmengine|mmcv|mmdet|mmpose)' "${AVATAR_REQ}" > "${FILTERED_AVATAR_REQ}"
-  "${PY_BIN}" -m pip install -q --no-cache-dir -c "${CONSTRAINTS_FILE}" -r "${FILTERED_AVATAR_REQ}"
+  "${PY_BIN}" -m pip install -q --no-cache-dir -c "${CONSTRAINTS_FILE}" -r "${FILTERED_AVATAR_REQ}" \
+    "numpy>=1.24.0,<2.0.0" \
+    "diffusers>=0.27.2,<0.33.0" \
+    "transformers>=4.39.2,<4.47.0" \
+    "accelerate>=0.28.0,<1.2.0" \
+    "huggingface-hub>=0.25.0,<0.37.0" \
+    "opencv-python-headless>=4.8.0,<4.12.0"
 else
   echo "[WARN] Avatar requirements file not found at ${AVATAR_REQ}; skipping."
+fi
+
+if "${PY_BIN}" -m pip show opencv-python >/dev/null 2>&1; then
+  "${PY_BIN}" -m pip install -q --no-cache-dir -c "${CONSTRAINTS_FILE}" \
+    "opencv-python>=4.8.0,<4.12.0" "numpy>=1.24.0,<2.0.0"
 fi
 
 if [ -f "${VOICE_REQ}" ]; then
@@ -89,5 +110,5 @@ else
 fi
 
 echo "[6/6] Verifying imports inside ${PY_BIN}..."
-"${PY_BIN}" -c "import torch, mmcv, mmdet, mmpose, aiortc, diffusers, transformers, vieneu; print('CUDA:', torch.cuda.is_available(), 'mmcv:', mmcv.__version__)"
+"${PY_BIN}" -c "import numpy, cv2, torch, mmcv, mmdet, mmpose, aiortc, diffusers, transformers, vieneu; print('CUDA:', torch.cuda.is_available(), 'numpy:', numpy.__version__, 'cv2:', cv2.__version__, 'mmcv:', mmcv.__version__, 'diffusers:', diffusers.__version__, 'transformers:', transformers.__version__)"
 echo "[DONE] Colab Python 3.10 environment ready at ${ENV_DIR}"
