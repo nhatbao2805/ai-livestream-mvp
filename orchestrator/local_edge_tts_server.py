@@ -37,6 +37,7 @@ except ImportError:  # pragma: no cover
 
 logger = logging.getLogger("orchestrator.local_edge_tts_server")
 DEFAULT_VOICE = os.getenv("EDGE_TTS_VOICE", "vi-VN-HoaiMyNeural")
+EDGE_TTS_TIMEOUT_SEC = 20.0
 
 EMOTION_PROSODY_MAP: dict[str, dict[str, str]] = {
     "neutral": {"rate": "+4%", "pitch": "+2Hz", "volume": "+0%"},
@@ -190,13 +191,18 @@ async def synthesize_audio(
                     pitch=prosody["pitch"],
                     volume=prosody["volume"],
                 ),
-                timeout=5.0,
+                timeout=EDGE_TTS_TIMEOUT_SEC,
             )
             return audio, "edge-tts", ".mp3", resolved_emotion, prosody
         except Exception as exc:
             last_exc = exc
+            reason = (
+                f"timeout>{EDGE_TTS_TIMEOUT_SEC:.1f}s"
+                if isinstance(exc, TimeoutError)
+                else f"{type(exc).__name__}: {exc}"
+            )
             logger.warning(
-                "Edge-TTS attempt %d/%d failed: %s", attempt + 1, max_retries, exc
+                "Edge-TTS attempt %d/%d failed (%s)", attempt + 1, max_retries, reason
             )
             if attempt < max_retries - 1:
                 await asyncio.sleep(0.3)
@@ -204,7 +210,16 @@ async def synthesize_audio(
     try:
         fallback_audio = await asyncio.to_thread(_synthesize_macos_say_fallback, text)
         if fallback_audio:
-            logger.warning("Fell back to macOS `say` after Edge-TTS error: %s", last_exc)
+            fallback_reason = (
+                f"timeout>{EDGE_TTS_TIMEOUT_SEC:.1f}s"
+                if isinstance(last_exc, TimeoutError)
+                else f"{type(last_exc).__name__}: {last_exc}"
+            )
+            logger.warning(
+                "FALLBACK ACTIVE: Using robotic macOS `say` instead of Edge-TTS (voice=%s, reason=%s)",
+                voice,
+                fallback_reason,
+            )
             return fallback_audio, "macos-say-fallback", ".aiff", resolved_emotion, prosody
     except Exception as fb_exc:
         logger.error("macOS say fallback also failed: %s", fb_exc)
@@ -272,13 +287,24 @@ async def speak_vn(payload: SpeakVnRequest) -> dict[str, Any]:
                     livetalking_detail = resp.json()
                 except ValueError:
                     livetalking_detail = resp.text[:200]
+                if not livetalking_forwarded:
+                    logger.warning(
+                        "LiveTalking /humanaudio (%s) returned HTTP %d: %s",
+                        livetalking_url,
+                        resp.status_code,
+                        livetalking_detail,
+                    )
             except Exception as exc:
                 livetalking_detail = str(exc)
-                logger.warning("Failed to forward audio to LiveTalking /humanaudio: %s", exc)
+                logger.warning(
+                    "Failed to forward audio to LiveTalking /humanaudio (%s): %s",
+                    livetalking_url,
+                    exc,
+                )
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     return {
-        "ok": True,
+        "ok": (not livetalking_url) or livetalking_forwarded,
         "engine": engine_used,
         "voice": voice,
         "emotion": resolved_emotion,

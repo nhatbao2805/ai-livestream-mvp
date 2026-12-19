@@ -858,17 +858,22 @@ async def _call_speak_vn(
     text: str,
     interrupt: bool,
     emotion: str = "neutral",
+    livetalking_url: str = "",
 ) -> tuple[dict[str, Any], float]:
     t0 = time.perf_counter()
+    payload: dict[str, Any] = {
+        "sessionid": sessionid,
+        "text": text,
+        "interrupt": interrupt,
+        "emotion": (emotion or "neutral").strip() or "neutral",
+    }
+    cleaned_lt_url = _normalize_url(livetalking_url)
+    if cleaned_lt_url:
+        payload["livetalking_url"] = cleaned_lt_url
     try:
         resp = await client.post(
             f"{tts_base_url}/speak_vn",
-            json={
-                "sessionid": sessionid,
-                "text": text,
-                "interrupt": interrupt,
-                "emotion": (emotion or "neutral").strip() or "neutral",
-            },
+            json=payload,
             timeout=30.0,
         )
         resp.raise_for_status()
@@ -883,6 +888,17 @@ async def _call_speak_vn(
             status_code=502,
             detail=f"Upstream TTS /speak_vn returned invalid JSON: {exc}",
         ) from exc
+    if (
+        cleaned_lt_url
+        and isinstance(data, dict)
+        and data.get("livetalking_forwarded") is False
+    ):
+        logger.warning(
+            "TTS /speak_vn failed to forward audio to LiveTalking (%s): status=%s detail=%s",
+            cleaned_lt_url,
+            data.get("livetalking_status"),
+            data.get("livetalking_detail"),
+        )
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     return data, latency_ms
 
@@ -1066,6 +1082,7 @@ def create_app(
                             sessionid=sessionid,
                             text=safe_line,
                             interrupt=False,
+                            livetalking_url=rt_local.colab_livetalking_url,
                         )
                         application.state.idle_script_spoken_count = (
                             getattr(application.state, "idle_script_spoken_count", 0) + 1
@@ -1354,6 +1371,7 @@ def create_app(
                     text=safe_text,
                     interrupt=True,
                     emotion=emotion,
+                    livetalking_url=rt.colab_livetalking_url,
                 )
             finally:
                 request.app.state.is_speaking = False
@@ -1368,12 +1386,26 @@ def create_app(
                         text=safe_text,
                         interrupt=False,
                         emotion=emotion,
+                        livetalking_url=rt.colab_livetalking_url,
                     )
                 finally:
                     request.app.state.is_speaking = False
+        lt_forwarded = (
+            tts_response.get("livetalking_forwarded")
+            if isinstance(tts_response, dict)
+            else None
+        )
+        lt_detail = (
+            tts_response.get("livetalking_detail")
+            if isinstance(tts_response, dict)
+            else None
+        )
+        speak_ok = not (bool(rt.colab_livetalking_url) and lt_forwarded is False)
         return {
-            "ok": True,
+            "ok": speak_ok,
             "latency_ms": latency_ms,
+            "livetalking_forwarded": lt_forwarded,
+            "livetalking_detail": lt_detail,
             "tts_response": tts_response,
             "policy_sanitized": policy_sanitized,
             "emotion": emotion,
@@ -1473,6 +1505,7 @@ def create_app(
                     text=reply_text,
                     interrupt=True,
                     emotion=emotion,
+                    livetalking_url=rt.colab_livetalking_url,
                 )
             finally:
                 request.app.state.is_speaking = False
@@ -1487,13 +1520,25 @@ def create_app(
                         text=reply_text,
                         interrupt=False,
                         emotion=emotion,
+                        livetalking_url=rt.colab_livetalking_url,
                     )
                 finally:
                     request.app.state.is_speaking = False
         total_ms = round((time.perf_counter() - total_t0) * 1000.0, 2)
+        lt_forwarded = (
+            tts_response.get("livetalking_forwarded")
+            if isinstance(tts_response, dict)
+            else None
+        )
+        lt_detail = (
+            tts_response.get("livetalking_detail")
+            if isinstance(tts_response, dict)
+            else None
+        )
+        comment_ok = not (bool(rt.colab_livetalking_url) and lt_forwarded is False)
 
         return {
-            "ok": True,
+            "ok": comment_ok,
             "viewer_name": payload.viewer_name,
             "comment": payload.comment,
             "reply_text": reply_text,
@@ -1505,6 +1550,8 @@ def create_app(
             "llm_ms": llm_ms,
             "tts_ms": tts_ms,
             "total_ms": total_ms,
+            "livetalking_forwarded": lt_forwarded,
+            "livetalking_detail": lt_detail,
             "tts_response": tts_response,
         }
 
@@ -1943,6 +1990,7 @@ def create_app(
                                     text=safe_text,
                                     interrupt=True,
                                     emotion=emotion,
+                                    livetalking_url=rt_local.colab_livetalking_url,
                                 )
                             except Exception as exc:  # pragma: no cover
                                 logger.warning("Script cue %s failed: %s", cue.get("id"), exc)
@@ -1959,6 +2007,7 @@ def create_app(
                                         text=safe_text,
                                         interrupt=False,
                                         emotion=emotion,
+                                        livetalking_url=rt_local.colab_livetalking_url,
                                     )
                                 except Exception as exc:  # pragma: no cover
                                     logger.warning("Script cue %s failed: %s", cue.get("id"), exc)
