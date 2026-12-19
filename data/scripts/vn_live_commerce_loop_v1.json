@@ -1,0 +1,69 @@
+{
+  "script_id": "vn_live_commerce_loop_v1",
+  "title": "Kịch bản Livestream Bán Hàng Chuẩn 5 Chặng (Video-Synced)",
+  "description": "Kịch bản livestream tiếng Việt đồng bộ cử chỉ Avatar, cảm xúc giọng nói và OBS overlay theo chu kỳ 5 chặng chuẩn TikTok Shop / Shopee Live.",
+  "loop": true,
+  "default_pause_sec": 4.0,
+  "cues": [
+    {
+      "id": "open_01",
+      "stage": "opening",
+      "speech_text": "Chào mừng cả nhà đã đến với phiên livestream hôm nay! Ai mới vào thả tim và bình luận chào mình một tiếng để nhận ưu đãi mở màn nha!",
+      "emotion": "happy",
+      "gesture_id": "greet",
+      "obs_action": "show_promo_banner",
+      "pause_after_sec": 4.0,
+      "interruptible": true
+    },
+    {
+      "id": "pitch_01",
+      "stage": "product_pitch",
+      "speech_text": "Trên màn hình là mẫu sản phẩm chủ lực hôm nay, thiết kế gọn nhẹ, chất liệu bền đẹp và đang được trợ giá trực tiếp trong giỏ hàng góc trái!",
+      "emotion": "excited",
+      "gesture_id": "point_product",
+      "obs_action": "show_product_card",
+      "pause_after_sec": 5.0,
+      "interruptible": true
+    },
+    {
+      "id": "pitch_02",
+      "stage": "product_pitch",
+      "speech_text": "Mình cầm cận cảnh cho cả nhà xem kỹ chi tiết nhé, bên mình hỗ trợ kiểm tra hàng trước khi nhận nên mọi người cứ yên tâm đặt thử nha.",
+      "emotion": "confident",
+      "gesture_id": "hold_product",
+      "obs_action": "show_product_card",
+      "pause_after_sec": 5.0,
+      "interruptible": true
+    },
+    {
+      "id": "qa_01",
+      "stage": "qa_prompt",
+      "speech_text": "Bạn nào đang phân vân chọn màu sắc, kích cỡ hay cách sử dụng thì cứ nhắn ngay vào ô bình luận nhé, mình sẽ đọc và giải đáp trực tiếp liền!",
+      "emotion": "friendly",
+      "gesture_id": "idle",
+      "obs_action": "none",
+      "pause_after_sec": 6.0,
+      "interruptible": true
+    },
+    {
+      "id": "cta_01",
+      "stage": "minigame_cta",
+      "speech_text": "Chỉ còn ít phút nữa là hết khung giờ ưu đãi rồi cả nhà ơi! Bấm ngay vào giỏ hàng ghim số một và bình luận Chốt Đơn để giữ suất nhé!",
+      "emotion": "excited",
+      "gesture_id": "excited",
+      "obs_action": "show_promo_banner",
+      "pause_after_sec": 5.0,
+      "interruptible": true
+    },
+    {
+      "id": "close_01",
+      "stage": "closing",
+      "speech_text": "Cảm ơn cả nhà đã theo dõi và ủng hộ phiên live hôm nay! Chúc mọi người thật nhiều năng lượng và hẹn gặp lại ở phiên phát sóng tiếp theo nhé.",
+      "emotion": "warm",
+      "gesture_id": "greet",
+      "obs_action": "hide_product_card",
+      "pause_after_sec": 3.0,
+      "interruptible": false
+    }
+  ]
+}

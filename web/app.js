@@ -14,6 +14,9 @@
     statsTimer: null,
     prevVideoFrames: null,
     prevVideoTimestamp: null,
+    prevVideoBytes: null,
+    prevVideoBytesTimestamp: null,
+    motionEnabled: false,
   };
 
   // === DOM References ===
@@ -42,10 +45,34 @@
     dismissAlertBtn: document.getElementById('dismissAlertBtn'),
 
     avatarVideo: document.getElementById('avatarVideo'),
+    avatarAudio: document.getElementById('avatarAudio'),
     videoPlaceholder: document.getElementById('videoPlaceholder'),
+    aiDisclosureBadge: document.getElementById('aiDisclosureBadge'),
+    aiDisclosureToggle: document.getElementById('aiDisclosureToggle'),
     interruptBtn: document.getElementById('interruptBtn'),
     muteBtn: document.getElementById('muteBtn'),
     sessionIdReadout: document.getElementById('sessionIdReadout'),
+
+    tiktokForm: document.getElementById('tiktokForm'),
+    tiktokUsernameInput: document.getElementById('tiktokUsernameInput'),
+    tiktokConnectBtn: document.getElementById('tiktokConnectBtn'),
+    tiktokDisconnectBtn: document.getElementById('tiktokDisconnectBtn'),
+    tiktokStatusPill: document.getElementById('tiktokStatusPill'),
+    tiktokStatusText: document.getElementById('tiktokStatusText'),
+    tiktokFeedback: document.getElementById('tiktokFeedback'),
+
+    activeGestureReadout: document.getElementById('activeGestureReadout'),
+    activeEmotionReadout: document.getElementById('activeEmotionReadout'),
+    gestureBtns: document.querySelectorAll('.gesture-btn'),
+    gestureFeedback: document.getElementById('gestureFeedback'),
+
+    motionStatusPill: document.getElementById('motionStatusPill'),
+    motionStatusText: document.getElementById('motionStatusText'),
+    motionToggleBtn: document.getElementById('motionToggleBtn'),
+    motionClipReadout: document.getElementById('motionClipReadout'),
+    motionTransitionReadout: document.getElementById('motionTransitionReadout'),
+    motionSwitchesReadout: document.getElementById('motionSwitchesReadout'),
+    motionFeedback: document.getElementById('motionFeedback'),
 
     tabMode1: document.getElementById('tabMode1'),
     tabMode2: document.getElementById('tabMode2'),
@@ -171,7 +198,7 @@
   }
 
   function updateMuteButton() {
-    const isMuted = Boolean(dom.avatarVideo.muted);
+    const isMuted = Boolean(dom.avatarAudio ? dom.avatarAudio.muted : dom.avatarVideo.muted);
     dom.muteBtn.textContent = isMuted ? 'Bật tiếng' : 'Tắt tiếng';
     dom.muteBtn.setAttribute('aria-pressed', String(isMuted));
   }
@@ -288,7 +315,10 @@
     }
     state.prevVideoFrames = null;
     state.prevVideoTimestamp = null;
+    state.prevVideoBytes = null;
+    state.prevVideoBytesTimestamp = null;
     dom.metricFps.textContent = '--';
+    dom.metricFps.title = '';
   }
 
   function startStatsPolling() {
@@ -301,6 +331,11 @@
       try {
         const stats = await state.pc.getStats();
         let fps = null;
+        let bitrateKbps = null;
+        let frameWidth = null;
+        let frameHeight = null;
+        let framesDropped = null;
+        let packetsLost = null;
         let rttSeconds = null;
         let selectedPairId = null;
 
@@ -325,6 +360,28 @@
               state.prevVideoFrames = report.framesDecoded;
               state.prevVideoTimestamp = report.timestamp;
             }
+
+            if (typeof report.bytesReceived === 'number') {
+              if (state.prevVideoBytes !== null && state.prevVideoBytesTimestamp !== null) {
+                const dtBytes = (report.timestamp - state.prevVideoBytesTimestamp) / 1000;
+                if (dtBytes > 0) {
+                  bitrateKbps = ((report.bytesReceived - state.prevVideoBytes) * 8) / (dtBytes * 1000);
+                }
+              }
+              state.prevVideoBytes = report.bytesReceived;
+              state.prevVideoBytesTimestamp = report.timestamp;
+            }
+
+            if (typeof report.frameWidth === 'number' && typeof report.frameHeight === 'number') {
+              frameWidth = report.frameWidth;
+              frameHeight = report.frameHeight;
+            }
+            if (typeof report.framesDropped === 'number') {
+              framesDropped = report.framesDropped;
+            }
+            if (typeof report.packetsLost === 'number') {
+              packetsLost = report.packetsLost;
+            }
           }
 
           if (report.type === 'candidate-pair') {
@@ -341,7 +398,26 @@
         });
 
         if (fps !== null) {
-          dom.metricFps.textContent = String(Math.round(fps));
+          const fpsRounded = Math.round(fps);
+          const brLabel =
+            bitrateKbps !== null && Number.isFinite(bitrateKbps)
+              ? ` · ${(bitrateKbps / 1000).toFixed(1)}M`
+              : '';
+          dom.metricFps.textContent = `${fpsRounded}${brLabel}`;
+
+          const resLabel = frameWidth && frameHeight ? `${frameWidth}x${frameHeight}` : '--';
+          const kbpsLabel =
+            bitrateKbps !== null && Number.isFinite(bitrateKbps) ? `${Math.round(bitrateKbps)} kbps` : '--';
+          const dropLabel = framesDropped !== null ? framesDropped : '--';
+          const lossLabel = packetsLost !== null ? packetsLost : '--';
+          dom.metricFps.title = `FPS: ${fpsRounded} | Res: ${resLabel} | Bitrate: ${kbpsLabel} | Dropped: ${dropLabel} | Lost: ${lossLabel}`;
+          console.debug('[WebRTC video]', {
+            fps: fpsRounded,
+            resolution: resLabel,
+            bitrateKbps: bitrateKbps !== null ? Math.round(bitrateKbps) : null,
+            framesDropped,
+            packetsLost,
+          });
         }
         if (rttSeconds !== null) {
           dom.metricRttMs.textContent = `${Math.round(rttSeconds * 1000)} ms`;
@@ -396,6 +472,9 @@
 
     state.remoteStream = null;
     dom.avatarVideo.srcObject = null;
+    if (dom.avatarAudio) {
+      dom.avatarAudio.srcObject = null;
+    }
     setSessionId(null);
     setWebRTCState('idle');
 
@@ -407,28 +486,119 @@
   async function tryPlayVideo() {
     try {
       await dom.avatarVideo.play();
-    } catch (err) {
-      // Autoplay with sound may be blocked by browser policy; fall back to muted playback
+    } catch (_) {
+      // Video play may require muted fallback
       if (!dom.avatarVideo.muted) {
         dom.avatarVideo.muted = true;
-        updateMuteButton();
         try {
           await dom.avatarVideo.play();
+        } catch (__) {
+          // Ignore
+        }
+      }
+    }
+
+    if (dom.avatarAudio && dom.avatarAudio.srcObject) {
+      try {
+        await dom.avatarAudio.play();
+      } catch (_) {
+        if (!dom.avatarAudio.muted) {
+          dom.avatarAudio.muted = true;
+          updateMuteButton();
           showAlert(
             'warn',
             'Trình duyệt đang tạm tắt tiếng tự động',
             'Nhấn nút "Bật tiếng" bên dưới khung video để nghe giọng nói của Avatar.'
           );
-        } catch (_) {
-          // User interaction required
         }
       }
     }
   }
 
+  function preferH264Codec(transceiver) {
+    try {
+      if (!transceiver || typeof transceiver.setCodecPreferences !== 'function') {
+        return;
+      }
+      const caps =
+        (typeof RTCRtpReceiver !== 'undefined' && RTCRtpReceiver.getCapabilities
+          ? RTCRtpReceiver.getCapabilities('video')
+          : null) ||
+        (typeof RTCRtpSender !== 'undefined' && RTCRtpSender.getCapabilities
+          ? RTCRtpSender.getCapabilities('video')
+          : null);
+      if (!caps || !Array.isArray(caps.codecs) || caps.codecs.length === 0) {
+        return;
+      }
+      const h264 = caps.codecs.filter((c) => c.mimeType && c.mimeType.toLowerCase() === 'video/h264');
+      if (h264.length === 0) {
+        return;
+      }
+      const others = caps.codecs.filter((c) => !c.mimeType || c.mimeType.toLowerCase() !== 'video/h264');
+      transceiver.setCodecPreferences([...h264, ...others]);
+    } catch (_) {
+      // Safe fallback when browser restricts setCodecPreferences
+    }
+  }
+
+  function mungeVideoBitrateSdp(
+    sdp,
+    { asKbps = 3000, minKbps = 1500, startKbps = 2500, maxKbps = 4000 } = {}
+  ) {
+    if (!sdp || typeof sdp !== 'string') {
+      return sdp;
+    }
+    const lineEnding = sdp.includes('\r\n') ? '\r\n' : '\n';
+    const lines = sdp.split(/\r?\n/);
+    const out = [];
+    let inVideo = false;
+    let addedBandwidth = false;
+    const bitrateParams = `x-google-min-bitrate=${minKbps};x-google-start-bitrate=${startKbps};x-google-max-bitrate=${maxKbps}`;
+
+    for (let i = 0; i < lines.length; i += 1) {
+      let line = lines[i];
+      if (line.startsWith('m=video')) {
+        inVideo = true;
+        addedBandwidth = false;
+        out.push(line);
+        continue;
+      }
+      if (line.startsWith('m=')) {
+        inVideo = false;
+        out.push(line);
+        continue;
+      }
+
+      if (inVideo) {
+        if (line.startsWith('b=AS:')) {
+          out.push(`b=AS:${asKbps}`);
+          addedBandwidth = true;
+          continue;
+        }
+        if (line.startsWith('c=') && !addedBandwidth) {
+          out.push(line);
+          out.push(`b=AS:${asKbps}`);
+          addedBandwidth = true;
+          continue;
+        }
+        if (line.startsWith('a=fmtp:') && !line.includes('x-google-min-bitrate')) {
+          line = `${line};${bitrateParams}`;
+        }
+      }
+      out.push(line);
+    }
+    return out.join(lineEnding);
+  }
+
   async function connectWebRTC() {
     hideAlert();
     disconnectWebRTC(true);
+    dom.avatarVideo.muted = false;
+    if (dom.avatarAudio) {
+      dom.avatarAudio.muted = false;
+      dom.avatarAudio.volume = 1.0;
+    }
+    updateMuteButton();
     setWebRTCState('connecting');
 
     try {
@@ -443,18 +613,37 @@
       state.pc = pc;
       state.remoteStream = new MediaStream();
 
-      pc.addTransceiver('video', { direction: 'recvonly' });
+      const videoTransceiver = pc.addTransceiver('video', { direction: 'recvonly' });
+      preferH264Codec(videoTransceiver);
       pc.addTransceiver('audio', { direction: 'recvonly' });
 
       pc.ontrack = (event) => {
-        if (event.streams && event.streams[0]) {
-          dom.avatarVideo.srcObject = event.streams[0];
+        if (event.track.kind === 'audio' && dom.avatarAudio) {
+          const audioStream =
+            event.streams && event.streams[0] ? event.streams[0] : new MediaStream([event.track]);
+          dom.avatarAudio.srcObject = audioStream;
+          dom.avatarAudio.muted = false;
+          dom.avatarAudio.volume = 1.0;
+          updateMuteButton();
+          dom.avatarAudio.play().catch(() => {
+            dom.avatarAudio.muted = true;
+            updateMuteButton();
+            showAlert(
+              'warn',
+              'Trình duyệt đang tạm tắt tiếng tự động',
+              'Nhấn nút "Bật tiếng" bên dưới khung video để nghe giọng nói của Avatar.'
+            );
+          });
         } else {
-          state.remoteStream.addTrack(event.track);
-          dom.avatarVideo.srcObject = state.remoteStream;
+          if (!state.remoteStream.getTracks().some((t) => t.id === event.track.id)) {
+            state.remoteStream.addTrack(event.track);
+          }
+          if (dom.avatarVideo.srcObject !== state.remoteStream) {
+            dom.avatarVideo.srcObject = state.remoteStream;
+          }
+          dom.videoPlaceholder.hidden = true;
+          tryPlayVideo();
         }
-        dom.videoPlaceholder.hidden = true;
-        tryPlayVideo();
       };
 
       const handleStateChange = () => {
@@ -493,10 +682,11 @@
       }
 
       const localDesc = pc.localDescription;
+      const mungedOfferSdp = mungeVideoBitrateSdp(localDesc.sdp);
       const answer = await apiJson('/api/webrtc/offer', {
         method: 'POST',
         body: JSON.stringify({
-          sdp: localDesc.sdp,
+          sdp: mungedOfferSdp,
           type: localDesc.type,
         }),
       });
@@ -511,7 +701,7 @@
 
       setSessionId(answer.sessionid);
       await pc.setRemoteDescription({
-        sdp: answer.sdp,
+        sdp: mungeVideoBitrateSdp(answer.sdp),
         type: answer.type || 'answer',
       });
     } catch (err) {
@@ -557,10 +747,238 @@
   }
 
   function handleToggleMute() {
-    dom.avatarVideo.muted = !dom.avatarVideo.muted;
+    const nextMuted = !(dom.avatarAudio ? dom.avatarAudio.muted : dom.avatarVideo.muted);
+    dom.avatarVideo.muted = nextMuted;
+    if (dom.avatarAudio) {
+      dom.avatarAudio.muted = nextMuted;
+      if (!nextMuted && dom.avatarAudio.srcObject) {
+        dom.avatarAudio.volume = 1.0;
+        dom.avatarAudio.play().catch(() => {});
+      }
+    }
     updateMuteButton();
-    if (!dom.avatarVideo.muted && dom.avatarVideo.srcObject) {
+    if (!nextMuted && dom.avatarVideo.srcObject) {
       dom.avatarVideo.play().catch(() => {});
+    }
+  }
+
+  function updateAiDisclosureBadge() {
+    if (!dom.aiDisclosureBadge || !dom.aiDisclosureToggle) return;
+    dom.aiDisclosureBadge.hidden = !dom.aiDisclosureToggle.checked;
+  }
+
+  // === TikTok LIVE Connection ===
+  function setTikTokStatusUI(data) {
+    const connected = Boolean(data && (data.connected || data.status === 'connected' || data.is_connected));
+    const connecting = Boolean(data && data.status === 'connecting');
+    const uniqueId = (data && (data.unique_id || data.username)) || '';
+
+    if (connected) {
+      dom.tiktokStatusPill.dataset.state = 'connected';
+      dom.tiktokStatusText.textContent = uniqueId ? `TikTok: @${uniqueId}` : 'TikTok: Đã kết nối';
+    } else if (connecting) {
+      dom.tiktokStatusPill.dataset.state = 'connecting';
+      dom.tiktokStatusText.textContent = 'TikTok: Đang kết nối...';
+    } else {
+      dom.tiktokStatusPill.dataset.state = 'offline';
+      dom.tiktokStatusText.textContent = 'TikTok: Chưa kết nối';
+    }
+
+    dom.tiktokConnectBtn.disabled = connected || connecting;
+    dom.tiktokDisconnectBtn.disabled = !connected && !connecting;
+
+    if (uniqueId && !dom.tiktokUsernameInput.value.trim()) {
+      dom.tiktokUsernameInput.value = uniqueId;
+    }
+  }
+
+  async function refreshTikTokStatus(silent = true) {
+    try {
+      const status = await apiJson('/api/tiktok/status', { method: 'GET' });
+      setTikTokStatusUI(status);
+      return status;
+    } catch (err) {
+      setTikTokStatusUI({ connected: false });
+      if (!silent) {
+        dom.tiktokFeedback.dataset.state = 'error';
+        dom.tiktokFeedback.textContent = `Không thể kiểm tra trạng thái TikTok: ${err.message}`;
+      }
+      return null;
+    }
+  }
+
+  async function handleTikTokConnect(event) {
+    event.preventDefault();
+    const raw = dom.tiktokUsernameInput.value.trim();
+    const unique_id = raw.replace(/^@+/, '');
+
+    if (!unique_id) {
+      dom.tiktokFeedback.dataset.state = 'error';
+      dom.tiktokFeedback.textContent = 'Vui lòng nhập @username kênh TikTok LIVE.';
+      dom.tiktokUsernameInput.focus();
+      return;
+    }
+
+    setTikTokStatusUI({ status: 'connecting', unique_id });
+    dom.tiktokFeedback.dataset.state = '';
+    dom.tiktokFeedback.textContent = `Đang kết nối tới TikTok LIVE @${unique_id}...`;
+
+    try {
+      const res = await apiJson('/api/tiktok/connect', {
+        method: 'POST',
+        body: JSON.stringify({ unique_id }),
+      });
+      setTikTokStatusUI(res && typeof res === 'object' ? { connected: true, unique_id, ...res } : { connected: true, unique_id });
+      dom.tiktokFeedback.dataset.state = 'ok';
+      dom.tiktokFeedback.textContent = `Đã kết nối TikTok LIVE @${unique_id}.`;
+    } catch (err) {
+      setTikTokStatusUI({ connected: false });
+      dom.tiktokFeedback.dataset.state = 'error';
+      dom.tiktokFeedback.textContent = `Kết nối TikTok thất bại: ${err.message}`;
+      showAlert('error', 'Không thể kết nối TikTok LIVE', err.message);
+    }
+  }
+
+  async function handleTikTokDisconnect() {
+    dom.tiktokDisconnectBtn.disabled = true;
+    dom.tiktokFeedback.dataset.state = '';
+    dom.tiktokFeedback.textContent = 'Đang ngắt kết nối TikTok LIVE...';
+
+    try {
+      const res = await apiJson('/api/tiktok/disconnect', {
+        method: 'POST',
+      });
+      setTikTokStatusUI(res && typeof res === 'object' ? { connected: false, ...res } : { connected: false });
+      dom.tiktokFeedback.dataset.state = 'ok';
+      dom.tiktokFeedback.textContent = 'Đã ngắt kết nối TikTok LIVE.';
+    } catch (err) {
+      dom.tiktokFeedback.dataset.state = 'error';
+      dom.tiktokFeedback.textContent = `Ngắt kết nối thất bại: ${err.message}`;
+      showAlert('error', 'Ngắt kết nối TikTok LIVE thất bại', err.message);
+      await refreshTikTokStatus(true);
+    }
+  }
+
+  // === Gesture / Action Controls ===
+  function updateGestureDisplay(gestureId, emotion) {
+    if (gestureId) {
+      dom.activeGestureReadout.textContent = String(gestureId);
+      dom.gestureBtns.forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.gesture === String(gestureId));
+      });
+    }
+    if (emotion !== undefined && emotion !== null && emotion !== '') {
+      dom.activeEmotionReadout.textContent = String(emotion);
+    }
+  }
+
+  async function handleTriggerGesture(gestureId, triggerBtn) {
+    if (!gestureId) return;
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+    }
+    dom.gestureFeedback.dataset.state = '';
+    dom.gestureFeedback.textContent = `Đang gửi cử chỉ "${gestureId}"...`;
+
+    try {
+      const body = { gesture_id: gestureId };
+      if (hasSessionId()) {
+        body.sessionid = state.sessionId;
+      }
+      const res = await apiJson('/api/gesture', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      if (!res || res.triggered === false) {
+        const reason =
+          (res && res.reason) ||
+          'LiveTalking chưa bật --customvideo_config hoặc chưa có session';
+        dom.gestureFeedback.dataset.state = 'error';
+        dom.gestureFeedback.textContent = `Chưa kích hoạt được cử chỉ "${gestureId}": ${reason}`;
+        return;
+      }
+      const activeGesture = res.gesture_id || gestureId;
+      const activeEmotion = res.emotion ? res.emotion : undefined;
+      updateGestureDisplay(activeGesture, activeEmotion);
+      dom.gestureFeedback.dataset.state = 'ok';
+      dom.gestureFeedback.textContent = `Đã kích hoạt cử chỉ "${activeGesture}".`;
+    } catch (err) {
+      dom.gestureFeedback.dataset.state = 'error';
+      dom.gestureFeedback.textContent = `Lỗi kích hoạt cử chỉ: ${err.message}`;
+    } finally {
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+      }
+    }
+  }
+
+  // === Anti-Loop Motion Controls ===
+  function setMotionStatusUI(data) {
+    const enabled = Boolean(data && data.enabled);
+    state.motionEnabled = enabled;
+
+    dom.motionStatusPill.dataset.state = enabled ? 'online' : 'offline';
+    dom.motionStatusText.textContent = enabled ? 'Motion: Đang bật' : 'Motion: Đang tắt';
+    dom.motionToggleBtn.textContent = enabled ? 'Tắt Anti-Loop' : 'Bật Anti-Loop';
+    dom.motionToggleBtn.classList.toggle('btn-danger', enabled);
+    dom.motionToggleBtn.classList.toggle('btn-secondary', !enabled);
+
+    const clipVal =
+      data && data.last_audiotype !== undefined && data.last_audiotype !== null
+        ? `#${data.last_audiotype}${data.last_gesture ? ` (${data.last_gesture})` : ''}`
+        : '--';
+    dom.motionClipReadout.textContent = clipVal;
+
+    const tMode = (data && data.transition_mode) || '';
+    const tFrames = data && typeof data.transition_frames === 'number' ? data.transition_frames : null;
+    dom.motionTransitionReadout.textContent = tMode
+      ? `${tMode}${tFrames !== null ? ` · ${tFrames}f` : ''}`
+      : '--';
+
+    const switches = data && typeof data.idle_switches === 'number' ? data.idle_switches : 0;
+    dom.motionSwitchesReadout.textContent = String(switches);
+  }
+
+  async function refreshMotionStatus(silent = true) {
+    try {
+      const status = await apiJson('/api/motion/status', { method: 'GET' });
+      setMotionStatusUI(status);
+      return status;
+    } catch (err) {
+      if (!silent) {
+        dom.motionFeedback.dataset.state = 'error';
+        dom.motionFeedback.textContent = `Không thể lấy trạng thái Anti-Loop Motion: ${err.message}`;
+      }
+      return null;
+    }
+  }
+
+  async function handleToggleMotion() {
+    const nextEnabled = !state.motionEnabled;
+    dom.motionToggleBtn.disabled = true;
+    dom.motionFeedback.dataset.state = '';
+    dom.motionFeedback.textContent = nextEnabled
+      ? 'Đang bật Anti-Loop Motion...'
+      : 'Đang tắt Anti-Loop Motion...';
+
+    try {
+      const res = await apiJson('/api/motion/toggle', {
+        method: 'POST',
+        body: JSON.stringify({ enabled: nextEnabled }),
+      });
+      setMotionStatusUI(
+        res && typeof res === 'object' ? { enabled: nextEnabled, ...res } : { enabled: nextEnabled }
+      );
+      dom.motionFeedback.dataset.state = 'ok';
+      dom.motionFeedback.textContent = nextEnabled
+        ? 'Đã bật Anti-Loop Motion.'
+        : 'Đã tắt Anti-Loop Motion.';
+    } catch (err) {
+      dom.motionFeedback.dataset.state = 'error';
+      dom.motionFeedback.textContent = `Lỗi đổi trạng thái Anti-Loop Motion: ${err.message}`;
+      showAlert('error', 'Không thể đổi trạng thái Anti-Loop Motion', err.message);
+    } finally {
+      dom.motionToggleBtn.disabled = false;
     }
   }
 
@@ -622,7 +1040,7 @@
   }
 
   // === Mode 2: Simulate Livestream Comment ===
-  function appendChatTurn({ viewerName, comment, replyText, llmMs, ttsMs, totalMs }) {
+  function appendChatTurn({ viewerName, comment, replyText, llmMs, ttsMs, totalMs, gestureId, emotion }) {
     if (dom.chatEmptyState) {
       dom.chatEmptyState.hidden = true;
     }
@@ -677,6 +1095,20 @@
       totalBadge.className = 'latency-badge';
       totalBadge.textContent = `Tổng ${Math.round(totalMs)} ms`;
       badgesRow.appendChild(totalBadge);
+    }
+
+    if (gestureId) {
+      const gestureBadge = document.createElement('span');
+      gestureBadge.className = 'latency-badge';
+      gestureBadge.textContent = `Gesture: ${gestureId}`;
+      badgesRow.appendChild(gestureBadge);
+    }
+
+    if (emotion) {
+      const emotionBadge = document.createElement('span');
+      emotionBadge.className = 'latency-badge';
+      emotionBadge.textContent = `Emotion: ${emotion}`;
+      badgesRow.appendChild(emotionBadge);
     }
 
     aiBox.appendChild(aiText);
@@ -735,6 +1167,10 @@
         dom.metricLlmMs.textContent = `${Math.round(res.llm_ms)} ms`;
       }
 
+      if (res.gesture_id || res.emotion) {
+        updateGestureDisplay(res.gesture_id, res.emotion);
+      }
+
       appendChatTurn({
         viewerName: res.viewer_name || viewer_name,
         comment: res.comment || comment,
@@ -742,6 +1178,8 @@
         llmMs: res.llm_ms,
         ttsMs: res.tts_ms,
         totalMs: res.total_ms,
+        gestureId: res.gesture_id,
+        emotion: res.emotion,
       });
 
       dom.commentInput.value = '';
@@ -762,6 +1200,18 @@
 
     dom.interruptBtn.addEventListener('click', handleInterrupt);
     dom.muteBtn.addEventListener('click', handleToggleMute);
+    dom.aiDisclosureToggle.addEventListener('change', updateAiDisclosureBadge);
+
+    dom.tiktokForm.addEventListener('submit', handleTikTokConnect);
+    dom.tiktokDisconnectBtn.addEventListener('click', handleTikTokDisconnect);
+
+    dom.gestureBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        handleTriggerGesture(btn.dataset.gesture, btn);
+      });
+    });
+
+    dom.motionToggleBtn.addEventListener('click', handleToggleMotion);
 
     dom.tabMode1.addEventListener('click', () => activateTab(1));
     dom.tabMode2.addEventListener('click', () => activateTab(2));
@@ -798,10 +1248,13 @@
   async function init() {
     bindEvents();
     updateMuteButton();
+    updateAiDisclosureBadge();
     updateWordCount();
     setWebRTCState('idle');
     await loadConfig();
     await refreshStatus();
+    await refreshTikTokStatus(true);
+    await refreshMotionStatus(true);
   }
 
   init();

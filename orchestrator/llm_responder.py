@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import inspect
+import json
 import logging
 import os
 import re
@@ -53,6 +54,40 @@ except ImportError:  # pragma: no cover
     genai = None  # type: ignore[assignment]
     genai_types = None  # type: ignore[assignment]
 
+try:
+    from orchestrator.policy_guardrail import sanitize_for_tiktok
+except ImportError:
+    try:
+        from policy_guardrail import sanitize_for_tiktok  # type: ignore[no-redef]
+    except ImportError:  # pragma: no cover
+        def sanitize_for_tiktok(text: str) -> Any:  # type: ignore[misc]
+            return text
+
+try:
+    from orchestrator.tiktok_listener import LiveEvent, TikTokLiveBridge
+except ImportError:
+    try:
+        from tiktok_listener import LiveEvent, TikTokLiveBridge  # type: ignore[no-redef]
+    except ImportError:  # pragma: no cover
+        LiveEvent = None  # type: ignore[assignment,misc]
+        TikTokLiveBridge = None  # type: ignore[assignment,misc]
+
+try:
+    from orchestrator.motion_controller import AntiLoopMotionController
+except ImportError:
+    try:
+        from motion_controller import AntiLoopMotionController  # type: ignore[no-redef]
+    except ImportError:  # pragma: no cover
+        AntiLoopMotionController = None  # type: ignore[assignment,misc]
+
+try:
+    from orchestrator.obs_bridge import OBSBridge
+except ImportError:
+    try:
+        from obs_bridge import OBSBridge  # type: ignore[no-redef]
+    except ImportError:  # pragma: no cover
+        OBSBridge = None  # type: ignore[assignment,misc]
+
 logger = logging.getLogger("orchestrator.llm_responder")
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -75,6 +110,61 @@ DEFAULT_STUN_SERVERS: list[dict[str, Any]] = [
         ]
     }
 ]
+
+DEFAULT_GESTURES: dict[str, int] = {
+    "idle": 1,
+    "greet": 2,
+    "excited": 3,
+    "point_product": 4,
+    "hold_product": 5,
+}
+
+DEFAULT_TIKTOK_CONFIG: dict[str, Any] = {
+    "enabled": False,
+    "unique_id": "",
+    "gift_interrupt_diamonds": 10,
+    "ai_disclosure_text": "AI Host • Phát trực tiếp bằng AI",
+}
+
+DEFAULT_MOTION_CONFIG: dict[str, Any] = {
+    "anti_loop_enabled": True,
+    "idle_pool": [1, 11, 12],
+    "transition_mode": "crossfade",
+    "transition_frames": 5,
+    "idle_switch_min_sec": 7.0,
+    "idle_switch_max_sec": 14.0,
+    "micro_speed_jitter": 0.04,
+}
+
+DEFAULT_OBS_CONFIG: dict[str, Any] = {
+    "enabled": False,
+    "host": "127.0.0.1",
+    "port": 4455,
+    "password": "",
+    "scene_name": "MainLive",
+    "sources": {
+        "product_card": "ProductCardOverlay",
+        "promo_banner": "PromoBannerOverlay",
+    },
+}
+
+DEFAULT_IDLE_SCRIPT_CONFIG: dict[str, Any] = {
+    "enabled": False,
+    "interval_sec": 20.0,
+    "lines": [
+        "Chào mừng cả nhà đến với phiên livestream hôm nay, bạn cần tư vấn sản phẩm nào cứ bình luận bên dưới nhé.",
+        "Sản phẩm đang có ưu đãi trực tiếp trong giỏ hàng TikTok Shop, cả nhà bấm vào xem chi tiết nha.",
+        "Bạn nào đang quan tâm màu sắc hay kích cỡ cứ nhắn bình luận để mình hỗ trợ ngay nhé.",
+    ],
+}
+
+STRUCTURED_OUTPUT_INSTRUCTION = (
+    "Trả về DUY NHẤT một JSON object hợp lệ (không markdown, không giải thích thêm) với 4 khóa: "
+    '{"speech_text": "<câu nói tiếng Việt tự nhiên, không markdown/emoji>", '
+    '"emotion": "<neutral|happy|excited|empathetic>", '
+    '"gesture_id": "<idle|greet|excited|point_product|hold_product>", '
+    '"obs_action": "<none|show_product|zoom_in|switch_scene>"}.'
+)
 
 _PLACEHOLDER_API_KEYS = {
     "",
@@ -226,6 +316,22 @@ class RuntimeConfig:
     ice_servers: list[dict[str, Any]] = field(
         default_factory=lambda: copy.deepcopy(DEFAULT_STUN_SERVERS)
     )
+    gestures: dict[str, int] = field(
+        default_factory=lambda: copy.deepcopy(DEFAULT_GESTURES)
+    )
+    tiktok_enabled: bool = False
+    tiktok_unique_id: str = ""
+    tiktok_gift_interrupt_diamonds: int = 10
+    tiktok_ai_disclosure_text: str = "AI Host • Phát trực tiếp bằng AI"
+    motion: dict[str, Any] = field(
+        default_factory=lambda: copy.deepcopy(DEFAULT_MOTION_CONFIG)
+    )
+    obs: dict[str, Any] = field(
+        default_factory=lambda: copy.deepcopy(DEFAULT_OBS_CONFIG)
+    )
+    idle_script: dict[str, Any] = field(
+        default_factory=lambda: copy.deepcopy(DEFAULT_IDLE_SCRIPT_CONFIG)
+    )
 
     @classmethod
     def from_sources(
@@ -238,6 +344,31 @@ class RuntimeConfig:
 
         project_cfg = cfg.get("project", {}) if isinstance(cfg, dict) else {}
         llm_cfg = cfg.get("llm", {}) if isinstance(cfg, dict) else {}
+        raw_gestures = cfg.get("gestures", {}) if isinstance(cfg, dict) else {}
+        tiktok_cfg = cfg.get("tiktok", {}) if isinstance(cfg, dict) else {}
+        raw_motion = cfg.get("motion", {}) if isinstance(cfg, dict) else {}
+        raw_obs = cfg.get("obs", {}) if isinstance(cfg, dict) else {}
+        raw_idle_script = cfg.get("idle_script", {}) if isinstance(cfg, dict) else {}
+
+        gestures = copy.deepcopy(DEFAULT_GESTURES)
+        if isinstance(raw_gestures, dict):
+            for k, v in raw_gestures.items():
+                try:
+                    gestures[str(k)] = int(v)
+                except (TypeError, ValueError):
+                    continue
+
+        motion = copy.deepcopy(DEFAULT_MOTION_CONFIG)
+        if isinstance(raw_motion, dict):
+            motion.update(raw_motion)
+
+        obs_cfg = copy.deepcopy(DEFAULT_OBS_CONFIG)
+        if isinstance(raw_obs, dict):
+            obs_cfg.update(raw_obs)
+
+        idle_script_cfg = copy.deepcopy(DEFAULT_IDLE_SCRIPT_CONFIG)
+        if isinstance(raw_idle_script, dict):
+            idle_script_cfg.update(raw_idle_script)
 
         return cls(
             colab_livetalking_url=_normalize_url(
@@ -261,6 +392,21 @@ class RuntimeConfig:
                 llm_cfg.get("system_prompt") or DEFAULT_SYSTEM_PROMPT
             ).strip(),
             ice_servers=build_ice_servers(cfg, env_map),
+            gestures=gestures,
+            tiktok_enabled=bool(tiktok_cfg.get("enabled", False)),
+            tiktok_unique_id=str(
+                env_map.get("TIKTOK_UNIQUE_ID") or tiktok_cfg.get("unique_id") or ""
+            ).strip(),
+            tiktok_gift_interrupt_diamonds=int(
+                tiktok_cfg.get("gift_interrupt_diamonds", 10)
+            ),
+            tiktok_ai_disclosure_text=str(
+                tiktok_cfg.get("ai_disclosure_text")
+                or DEFAULT_TIKTOK_CONFIG["ai_disclosure_text"]
+            ),
+            motion=motion,
+            obs=obs_cfg,
+            idle_script=idle_script_cfg,
         )
 
 
@@ -278,6 +424,108 @@ def sanitize_llm_reply(text: str) -> str:
     cleaned = _RE_EMOJI.sub("", cleaned)
     cleaned = _RE_WHITESPACE.sub(" ", cleaned).strip()
     return cleaned
+
+
+def apply_tiktok_guardrail(text: str) -> tuple[str, bool, list[str]]:
+    """Run `sanitize_for_tiktok` safely and log whenever content is modified."""
+    original = text or ""
+    try:
+        result = sanitize_for_tiktok(original)
+    except Exception as exc:  # pragma: no cover
+        logger.warning("policy_guardrail.sanitize_for_tiktok failed: %s", exc)
+        return original, False, []
+
+    sanitized_text = original
+    modified = False
+    reasons: list[str] = []
+
+    if isinstance(result, str):
+        sanitized_text = result
+        modified = sanitized_text != original
+    elif isinstance(result, tuple) and result:
+        sanitized_text = str(result[0])
+        if len(result) > 1 and isinstance(result[1], bool):
+            modified = result[1]
+        else:
+            modified = sanitized_text != original
+        if len(result) > 2 and isinstance(result[2], (list, tuple)):
+            reasons = [str(r) for r in result[2]]
+    elif isinstance(result, dict):
+        sanitized_text = str(
+            result.get("sanitized_text")
+            or result.get("text")
+            or result.get("speech_text")
+            or original
+        )
+        modified = bool(result.get("modified", sanitized_text != original))
+        raw_reasons = result.get("violations") or result.get("reasons") or []
+        if isinstance(raw_reasons, (list, tuple)):
+            reasons = [str(r) for r in raw_reasons]
+    else:
+        for attr in ("sanitized_text", "text", "speech_text"):
+            val = getattr(result, attr, None)
+            if isinstance(val, str):
+                sanitized_text = val
+                break
+        modified = bool(getattr(result, "modified", sanitized_text != original))
+        raw_reasons = (
+            getattr(result, "violations", None)
+            or getattr(result, "reasons", None)
+            or []
+        )
+        if isinstance(raw_reasons, (list, tuple)):
+            reasons = [str(r) for r in raw_reasons]
+
+    if modified or sanitized_text != original:
+        logger.info(
+            "TikTok policy guardrail sanitized speech text (reasons=%s): %r -> %r",
+            reasons,
+            original,
+            sanitized_text,
+        )
+        modified = True
+
+    return sanitized_text, modified, reasons
+
+
+def parse_structured_llm_reply(raw_text: str) -> dict[str, str]:
+    """Parse Gemini structured JSON output with robust fallback to plain text."""
+    text = (raw_text or "").strip()
+    parsed: Optional[dict[str, Any]] = None
+
+    if text:
+        candidate = _RE_CODE_FENCE.sub("", text).strip()
+        try:
+            obj = json.loads(candidate)
+            if isinstance(obj, dict):
+                parsed = obj
+        except ValueError:
+            start = candidate.find("{")
+            end = candidate.rfind("}")
+            if start != -1 and end > start:
+                try:
+                    obj = json.loads(candidate[start : end + 1])
+                    if isinstance(obj, dict):
+                        parsed = obj
+                except ValueError:
+                    parsed = None
+
+    if parsed is not None:
+        speech_text = sanitize_llm_reply(str(parsed.get("speech_text") or ""))
+        if speech_text:
+            return {
+                "speech_text": speech_text,
+                "emotion": str(parsed.get("emotion") or "neutral").strip() or "neutral",
+                "gesture_id": str(parsed.get("gesture_id") or "idle").strip() or "idle",
+                "obs_action": str(parsed.get("obs_action") or "none").strip() or "none",
+            }
+
+    return {
+        "speech_text": sanitize_llm_reply(text),
+        "emotion": "neutral",
+        "gesture_id": "idle",
+        "obs_action": "none",
+    }
 
 
 def _is_rate_limit_error(exc: Exception) -> bool:
@@ -357,22 +605,31 @@ class GeminiResponder:
         self._client = genai.Client(api_key=self.api_key)
         return self._client
 
-    def _build_config(self) -> Any:
+    def _build_config(self, structured: bool = False) -> Any:
+        system_instruction = self.system_prompt
+        if structured:
+            system_instruction = f"{self.system_prompt}\n\n{STRUCTURED_OUTPUT_INSTRUCTION}"
         if genai_types is not None:
-            return genai_types.GenerateContentConfig(
-                system_instruction=self.system_prompt,
-                temperature=self.temperature,
-                max_output_tokens=self.max_output_tokens,
-            )
-        return {  # pragma: no cover
-            "system_instruction": self.system_prompt,
+            kwargs: dict[str, Any] = {
+                "system_instruction": system_instruction,
+                "temperature": self.temperature,
+                "max_output_tokens": self.max_output_tokens,
+            }
+            if structured:
+                kwargs["response_mime_type"] = "application/json"
+            return genai_types.GenerateContentConfig(**kwargs)
+        cfg: dict[str, Any] = {  # pragma: no cover
+            "system_instruction": system_instruction,
             "temperature": self.temperature,
             "max_output_tokens": self.max_output_tokens,
         }
+        if structured:
+            cfg["response_mime_type"] = "application/json"
+        return cfg
 
-    async def _call_once(self, prompt: str) -> str:
+    async def _call_once(self, prompt: str, structured: bool = False) -> str:
         client = self._get_client()
-        gen_config = self._build_config()
+        gen_config = self._build_config(structured=structured)
         generate_fn = client.models.generate_content
 
         if inspect.iscoroutinefunction(generate_fn):
@@ -390,16 +647,18 @@ class GeminiResponder:
             )
         return _extract_response_text(response)
 
-    async def generate_reply(self, viewer_name: str, comment: str) -> str:
-        """Generate a sanitized Vietnamese reply with exponential backoff on 429."""
+    async def generate_structured_reply(
+        self, viewer_name: str, comment: str
+    ) -> dict[str, str]:
+        """Generate a structured JSON reply with exponential backoff on 429."""
         safe_viewer = (viewer_name or "Khán giả").strip() or "Khán giả"
         prompt = f"Khán giả {safe_viewer} bình luận: {comment.strip()}"
 
         last_exc: Optional[Exception] = None
         for attempt in range(self.max_retries):
             try:
-                raw_text = await self._call_once(prompt)
-                return sanitize_llm_reply(raw_text)
+                raw_text = await self._call_once(prompt, structured=True)
+                return parse_structured_llm_reply(raw_text)
             except Exception as exc:
                 last_exc = exc
                 if _is_rate_limit_error(exc) and attempt < self.max_retries - 1:
@@ -417,6 +676,11 @@ class GeminiResponder:
 
         assert last_exc is not None  # pragma: no cover
         raise last_exc  # pragma: no cover
+
+    async def generate_reply(self, viewer_name: str, comment: str) -> str:
+        """Generate a sanitized Vietnamese reply with exponential backoff on 429."""
+        structured = await self.generate_structured_reply(viewer_name, comment)
+        return structured["speech_text"]
 
 
 # ---------------------------------------------------------------------------
@@ -447,7 +711,10 @@ class WebRTCOfferRequest(BaseModel):
 class SpeakRequest(BaseModel):
     sessionid: SessionId
     text: str
-    interrupt: bool = True
+    interrupt: bool = False
+    emotion: str = "neutral"
+    gesture_id: Optional[str] = None
+    obs_action: Optional[str] = None
 
     @field_validator("text")
     @classmethod
@@ -462,7 +729,7 @@ class CommentRequest(BaseModel):
     sessionid: SessionId
     viewer_name: str = "Khán giả"
     comment: str
-    interrupt: bool = True
+    interrupt: bool = False
 
     @field_validator("comment")
     @classmethod
@@ -475,6 +742,54 @@ class CommentRequest(BaseModel):
 
 class InterruptRequest(BaseModel):
     sessionid: SessionId
+
+
+class TikTokConnectRequest(BaseModel):
+    unique_id: str
+
+    @field_validator("unique_id")
+    @classmethod
+    def validate_unique_id(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("unique_id must not be blank")
+        return cleaned
+
+
+class GestureRequest(BaseModel):
+    gesture_id: str
+    emotion: str = "neutral"
+    sessionid: Optional[SessionId] = None
+
+    @field_validator("gesture_id")
+    @classmethod
+    def validate_gesture_id(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("gesture_id must not be blank")
+        return cleaned
+
+
+class MotionToggleRequest(BaseModel):
+    enabled: bool
+
+
+class IdleScriptToggleRequest(BaseModel):
+    enabled: bool
+
+
+class ScriptRunRequest(BaseModel):
+    script_id: str
+    sessionid: Optional[SessionId] = None
+    loop: Optional[bool] = None
+
+    @field_validator("script_id")
+    @classmethod
+    def validate_script_id(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("script_id must not be blank")
+        return cleaned
 
 
 # ---------------------------------------------------------------------------
@@ -542,6 +857,7 @@ async def _call_speak_vn(
     sessionid: SessionId,
     text: str,
     interrupt: bool,
+    emotion: str = "neutral",
 ) -> tuple[dict[str, Any], float]:
     t0 = time.perf_counter()
     try:
@@ -551,6 +867,7 @@ async def _call_speak_vn(
                 "sessionid": sessionid,
                 "text": text,
                 "interrupt": interrupt,
+                "emotion": (emotion or "neutral").strip() or "neutral",
             },
             timeout=30.0,
         )
@@ -568,6 +885,71 @@ async def _call_speak_vn(
         ) from exc
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     return data, latency_ms
+
+
+async def _trigger_livetalking_gesture(
+    client: httpx.AsyncClient,
+    livetalking_base_url: str,
+    gesture_id: str,
+    gesture_map: Mapping[str, int],
+    sessionid: Optional[SessionId] = None,
+    audiotype_override: Optional[int] = None,
+    reinit: bool = True,
+) -> dict[str, Any]:
+    """Best-effort non-blocking trigger for LiveTalking audiotype / gesture switch."""
+    audiotype = audiotype_override if audiotype_override is not None else gesture_map.get(gesture_id)
+    if audiotype is None:
+        return {
+            "triggered": False,
+            "gesture_id": gesture_id,
+            "audiotype": None,
+            "reason": f"Unknown gesture_id '{gesture_id}'",
+        }
+    if not livetalking_base_url:
+        return {
+            "triggered": False,
+            "gesture_id": gesture_id,
+            "audiotype": audiotype,
+            "reason": "COLAB_LIVETALKING_URL not configured",
+        }
+
+    payload: dict[str, Any] = {"audiotype": audiotype, "reinit": bool(reinit)}
+    if sessionid is not None:
+        payload["sessionid"] = sessionid
+
+    try:
+        resp = await client.post(
+            f"{livetalking_base_url}/set_audiotype",
+            json=payload,
+            timeout=2.5,
+        )
+        ok = 200 <= resp.status_code < 300
+        if not ok:
+            logger.debug(
+                "LiveTalking /set_audiotype returned HTTP %d for gesture=%s (audiotype=%s)",
+                resp.status_code,
+                gesture_id,
+                audiotype,
+            )
+        return {
+            "triggered": ok,
+            "gesture_id": gesture_id,
+            "audiotype": audiotype,
+            "status_code": resp.status_code,
+        }
+    except Exception as exc:
+        logger.debug(
+            "Best-effort LiveTalking gesture trigger skipped (gesture=%s, audiotype=%s): %s",
+            gesture_id,
+            audiotype,
+            exc,
+        )
+        return {
+            "triggered": False,
+            "gesture_id": gesture_id,
+            "audiotype": audiotype,
+            "reason": str(exc),
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -598,15 +980,140 @@ def create_app(
     )
     owns_http_client = http_client is None
 
+    motion_controller = (
+        AntiLoopMotionController(cfg.motion)
+        if AntiLoopMotionController is not None
+        else None
+    )
+    obs_bridge = OBSBridge(cfg.obs) if OBSBridge is not None else None
+
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         if owns_http_client:
             application.state.http_client = httpx.AsyncClient(follow_redirects=True)
         else:
             application.state.http_client = http_client
+        application.state.speech_lock = asyncio.Lock()
+
+        async def _idle_motion_loop() -> None:
+            while True:
+                mc = getattr(application.state, "motion_controller", None)
+                hold_sec = float(cfg.motion.get("idle_switch_min_sec", 7.0))
+                if mc is not None and getattr(mc, "enabled", False):
+                    if not getattr(application.state, "is_speaking", False):
+                        try:
+                            action = mc.next_idle_action()
+                            hold_sec = float(action.get("hold_sec", hold_sec))
+                            rt_local = application.state.runtime_config
+                            client_local = getattr(application.state, "http_client", None)
+                            sessionid = getattr(application.state, "last_sessionid", None)
+                            if (
+                                sessionid is not None
+                                and client_local is not None
+                                and rt_local.colab_livetalking_url
+                            ):
+                                asyncio.create_task(
+                                    _trigger_livetalking_gesture(
+                                        client=client_local,
+                                        livetalking_base_url=rt_local.colab_livetalking_url,
+                                        gesture_id="idle",
+                                        gesture_map=rt_local.gestures,
+                                        sessionid=sessionid,
+                                        audiotype_override=action.get("audiotype"),
+                                        reinit=False,
+                                    )
+                                )
+                        except Exception as exc:  # pragma: no cover
+                            logger.debug("Idle motion loop iteration skipped: %s", exc)
+                await asyncio.sleep(max(1.0, hold_sec))
+
+        async def _idle_sales_script_loop() -> None:
+            while True:
+                interval = float(
+                    getattr(application.state, "idle_script_interval_sec", 20.0)
+                )
+                await asyncio.sleep(max(1.0, interval))
+                if not getattr(application.state, "idle_script_enabled", False):
+                    continue
+                if getattr(application.state, "is_speaking", False):
+                    continue
+                lines = getattr(application.state, "idle_script_lines", []) or []
+                rt_local = application.state.runtime_config
+                sessionid = getattr(application.state, "last_sessionid", None)
+                client_local = getattr(application.state, "http_client", None)
+                if (
+                    not lines
+                    or not rt_local.colab_tts_url
+                    or sessionid is None
+                    or client_local is None
+                ):
+                    continue
+
+                idx = int(getattr(application.state, "idle_script_index", 0)) % len(lines)
+                raw_line = str(lines[idx])
+                application.state.idle_script_index = (idx + 1) % len(lines)
+                safe_line, _, _ = apply_tiktok_guardrail(raw_line)
+                if not safe_line:
+                    continue
+
+                speech_lock = getattr(application.state, "speech_lock", None) or asyncio.Lock()
+                async with speech_lock:
+                    application.state.is_speaking = True
+                    try:
+                        await _call_speak_vn(
+                            client=client_local,
+                            tts_base_url=rt_local.colab_tts_url,
+                            sessionid=sessionid,
+                            text=safe_line,
+                            interrupt=False,
+                        )
+                        application.state.idle_script_spoken_count = (
+                            getattr(application.state, "idle_script_spoken_count", 0) + 1
+                        )
+                        application.state.idle_script_last_line = safe_line
+                    except Exception as exc:  # pragma: no cover
+                        logger.debug("P3 idle sales script speak skipped: %s", exc)
+                    finally:
+                        application.state.is_speaking = False
+
+        idle_task = asyncio.create_task(_idle_motion_loop())
+        idle_script_task = asyncio.create_task(_idle_sales_script_loop())
+        application.state.idle_motion_task = idle_task
+        application.state.idle_script_task = idle_script_task
+
         try:
             yield
         finally:
+            script_task = getattr(application.state, "script_runner_task", None)
+            bg_tasks = [idle_task, idle_script_task]
+            if script_task is not None:
+                bg_tasks.append(script_task)
+            for bg_task in bg_tasks:
+                bg_task.cancel()
+                try:
+                    await bg_task
+                except asyncio.CancelledError:
+                    pass
+            ob = getattr(application.state, "obs_bridge", None)
+            if ob is not None:
+                try:
+                    ob.disconnect()
+                except Exception as exc:  # pragma: no cover
+                    logger.debug("Error disconnecting OBS bridge on shutdown: %s", exc)
+            bridge = getattr(application.state, "tiktok_bridge", None)
+            if bridge is not None:
+                try:
+                    disconnect_fn = getattr(bridge, "disconnect", None) or getattr(
+                        bridge, "stop", None
+                    )
+                    if disconnect_fn is not None:
+                        res = disconnect_fn()
+                        if inspect.isawaitable(res):
+                            await res
+                except Exception as exc:  # pragma: no cover
+                    logger.warning("Error disconnecting TikTok bridge on shutdown: %s", exc)
+                application.state.tiktok_bridge = None
+                application.state.tiktok_connected = False
             if owns_http_client and getattr(application.state, "http_client", None):
                 await application.state.http_client.aclose()
 
@@ -627,6 +1134,24 @@ def create_app(
     application.state.llm_client = responder
     application.state.http_client = http_client
     application.state.web_dir = web_dir
+    application.state.tiktok_bridge = None
+    application.state.tiktok_connected = False
+    application.state.tiktok_unique_id = cfg.tiktok_unique_id
+    application.state.tiktok_events_received = 0
+    application.state.last_sessionid = None
+    application.state.is_speaking = False
+    application.state.motion_controller = motion_controller
+    application.state.obs_bridge = obs_bridge
+    application.state.idle_script_enabled = bool(cfg.idle_script.get("enabled", False))
+    application.state.idle_script_interval_sec = float(
+        cfg.idle_script.get("interval_sec", 20.0)
+    )
+    application.state.idle_script_lines = list(
+        cfg.idle_script.get("lines") or DEFAULT_IDLE_SCRIPT_CONFIG["lines"]
+    )
+    application.state.idle_script_index = 0
+    application.state.idle_script_spoken_count = 0
+    application.state.idle_script_last_line = ""
 
     def _get_runtime(request: Request) -> RuntimeConfig:
         return request.app.state.runtime_config
@@ -688,6 +1213,13 @@ def create_app(
             "gemini_model": rt.gemini_model,
             "gemini_configured": _is_gemini_configured(request),
             "ice_servers": copy.deepcopy(rt.ice_servers),
+            "gestures": copy.deepcopy(rt.gestures),
+            "tiktok": {
+                "enabled": rt.tiktok_enabled,
+                "unique_id": rt.tiktok_unique_id,
+                "gift_interrupt_diamonds": rt.tiktok_gift_interrupt_diamonds,
+                "ai_disclosure_text": rt.tiktok_ai_disclosure_text,
+            },
         }
 
     @application.post("/api/config/tunnel")
@@ -755,6 +1287,7 @@ def create_app(
                 detail="Upstream LiveTalking /offer response missing sdp or sessionid",
             )
 
+        request.app.state.last_sessionid = data["sessionid"]
         return {
             "sdp": data["sdp"],
             "type": data.get("type", "answer"),
@@ -769,18 +1302,84 @@ def create_app(
                 status_code=400,
                 detail="COLAB_TTS_URL is not configured",
             )
+        request.app.state.last_sessionid = payload.sessionid
+        safe_text, policy_sanitized, _ = apply_tiktok_guardrail(payload.text)
         client = _get_http_client(request)
-        tts_response, latency_ms = await _call_speak_vn(
-            client=client,
-            tts_base_url=rt.colab_tts_url,
-            sessionid=payload.sessionid,
-            text=payload.text,
-            interrupt=payload.interrupt,
-        )
+
+        emotion = (payload.emotion or "neutral").strip() or "neutral"
+        gesture_id = (payload.gesture_id or "").strip() or None
+        obs_action = (payload.obs_action or "").strip() or None
+
+        if gesture_id:
+            mc = getattr(request.app.state, "motion_controller", None)
+            resolved_audiotype: Optional[int] = None
+            if mc is not None:
+                try:
+                    resolved = mc.resolve_gesture(gesture_id, emotion)
+                    resolved_audiotype = resolved.get("audiotype")
+                except Exception as exc:  # pragma: no cover
+                    logger.debug("motion_controller.resolve_gesture failed: %s", exc)
+            if rt.colab_livetalking_url:
+                asyncio.create_task(
+                    _trigger_livetalking_gesture(
+                        client=client,
+                        livetalking_base_url=rt.colab_livetalking_url,
+                        gesture_id=gesture_id,
+                        gesture_map=rt.gestures,
+                        sessionid=payload.sessionid,
+                        audiotype_override=resolved_audiotype,
+                    )
+                )
+
+        obs_result: Optional[dict[str, Any]] = None
+        ob = getattr(request.app.state, "obs_bridge", None)
+        if ob is not None and obs_action and obs_action != "none":
+            try:
+                obs_result = ob.handle_action(obs_action)
+            except Exception as exc:  # pragma: no cover
+                logger.debug("obs_bridge.handle_action failed: %s", exc)
+
+        speech_lock = getattr(request.app.state, "speech_lock", None)
+        if speech_lock is None:
+            speech_lock = asyncio.Lock()
+            request.app.state.speech_lock = speech_lock
+
+        if payload.interrupt:
+            request.app.state.is_speaking = True
+            try:
+                tts_response, latency_ms = await _call_speak_vn(
+                    client=client,
+                    tts_base_url=rt.colab_tts_url,
+                    sessionid=payload.sessionid,
+                    text=safe_text,
+                    interrupt=True,
+                    emotion=emotion,
+                )
+            finally:
+                request.app.state.is_speaking = False
+        else:
+            async with speech_lock:
+                request.app.state.is_speaking = True
+                try:
+                    tts_response, latency_ms = await _call_speak_vn(
+                        client=client,
+                        tts_base_url=rt.colab_tts_url,
+                        sessionid=payload.sessionid,
+                        text=safe_text,
+                        interrupt=False,
+                        emotion=emotion,
+                    )
+                finally:
+                    request.app.state.is_speaking = False
         return {
             "ok": True,
             "latency_ms": latency_ms,
             "tts_response": tts_response,
+            "policy_sanitized": policy_sanitized,
+            "emotion": emotion,
+            "gesture_id": gesture_id,
+            "obs_action": obs_action,
+            "obs_result": obs_result,
         }
 
     @application.post("/api/comment")
@@ -798,32 +1397,99 @@ def create_app(
                 detail="GEMINI_API_KEY is not configured",
             )
 
+        request.app.state.last_sessionid = payload.sessionid
         total_t0 = time.perf_counter()
         llm_t0 = time.perf_counter()
         try:
-            raw_reply = await llm.generate_reply(payload.viewer_name, payload.comment)
+            if hasattr(llm, "generate_structured_reply"):
+                structured = await llm.generate_structured_reply(
+                    payload.viewer_name, payload.comment
+                )
+            else:
+                raw_reply = await llm.generate_reply(payload.viewer_name, payload.comment)
+                structured = parse_structured_llm_reply(raw_reply)
         except Exception as exc:
             raise HTTPException(
                 status_code=502,
                 detail=f"Gemini LLM error: {exc}",
             ) from exc
-        reply_text = sanitize_llm_reply(raw_reply)
+
+        speech_text = sanitize_llm_reply(str(structured.get("speech_text") or ""))
+        emotion = str(structured.get("emotion") or "neutral")
+        gesture_id = str(structured.get("gesture_id") or "idle")
+        obs_action = str(structured.get("obs_action") or "none")
         llm_ms = round((time.perf_counter() - llm_t0) * 1000.0, 2)
 
-        if not reply_text:
+        if not speech_text:
             raise HTTPException(
                 status_code=502,
                 detail="Gemini returned an empty reply",
             )
 
+        reply_text, policy_sanitized, _ = apply_tiktok_guardrail(speech_text)
+
         client = _get_http_client(request)
-        tts_response, tts_ms = await _call_speak_vn(
-            client=client,
-            tts_base_url=rt.colab_tts_url,
-            sessionid=payload.sessionid,
-            text=reply_text,
-            interrupt=payload.interrupt,
-        )
+        mc = getattr(request.app.state, "motion_controller", None)
+        resolved_audiotype: Optional[int] = None
+        if mc is not None and gesture_id:
+            try:
+                resolved = mc.resolve_gesture(gesture_id, emotion)
+                resolved_audiotype = resolved.get("audiotype")
+            except Exception as exc:  # pragma: no cover
+                logger.debug("motion_controller.resolve_gesture failed: %s", exc)
+
+        if gesture_id and gesture_id != "idle" and rt.colab_livetalking_url:
+            asyncio.create_task(
+                _trigger_livetalking_gesture(
+                    client=client,
+                    livetalking_base_url=rt.colab_livetalking_url,
+                    gesture_id=gesture_id,
+                    gesture_map=rt.gestures,
+                    sessionid=payload.sessionid,
+                    audiotype_override=resolved_audiotype,
+                )
+            )
+
+        obs_result: Optional[dict[str, Any]] = None
+        ob = getattr(request.app.state, "obs_bridge", None)
+        if ob is not None and obs_action and obs_action != "none":
+            try:
+                obs_result = ob.handle_action(obs_action)
+            except Exception as exc:  # pragma: no cover
+                logger.debug("obs_bridge.handle_action failed: %s", exc)
+
+        speech_lock = getattr(request.app.state, "speech_lock", None)
+        if speech_lock is None:
+            speech_lock = asyncio.Lock()
+            request.app.state.speech_lock = speech_lock
+
+        if payload.interrupt:
+            request.app.state.is_speaking = True
+            try:
+                tts_response, tts_ms = await _call_speak_vn(
+                    client=client,
+                    tts_base_url=rt.colab_tts_url,
+                    sessionid=payload.sessionid,
+                    text=reply_text,
+                    interrupt=True,
+                    emotion=emotion,
+                )
+            finally:
+                request.app.state.is_speaking = False
+        else:
+            async with speech_lock:
+                request.app.state.is_speaking = True
+                try:
+                    tts_response, tts_ms = await _call_speak_vn(
+                        client=client,
+                        tts_base_url=rt.colab_tts_url,
+                        sessionid=payload.sessionid,
+                        text=reply_text,
+                        interrupt=False,
+                        emotion=emotion,
+                    )
+                finally:
+                    request.app.state.is_speaking = False
         total_ms = round((time.perf_counter() - total_t0) * 1000.0, 2)
 
         return {
@@ -831,6 +1497,11 @@ def create_app(
             "viewer_name": payload.viewer_name,
             "comment": payload.comment,
             "reply_text": reply_text,
+            "emotion": emotion,
+            "gesture_id": gesture_id,
+            "obs_action": obs_action,
+            "obs_result": obs_result,
+            "policy_sanitized": policy_sanitized,
             "llm_ms": llm_ms,
             "tts_ms": tts_ms,
             "total_ms": total_ms,
@@ -865,6 +1536,468 @@ def create_app(
             "latency_ms": latency_ms,
             "status_code": resp.status_code,
         }
+
+    @application.post("/api/gesture")
+    async def trigger_gesture(
+        payload: GestureRequest, request: Request
+    ) -> dict[str, Any]:
+        rt = _get_runtime(request)
+        if payload.gesture_id not in rt.gestures:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unknown gesture_id '{payload.gesture_id}'. Available: {sorted(rt.gestures.keys())}",
+            )
+        client = _get_http_client(request)
+        sessionid = (
+            payload.sessionid
+            if payload.sessionid is not None
+            else getattr(request.app.state, "last_sessionid", None)
+        )
+        mc = getattr(request.app.state, "motion_controller", None)
+        resolved_motion: Optional[dict[str, Any]] = None
+        resolved_audiotype: Optional[int] = None
+        if mc is not None:
+            try:
+                resolved_motion = mc.resolve_gesture(payload.gesture_id, payload.emotion)
+                resolved_audiotype = resolved_motion.get("audiotype")
+            except Exception as exc:  # pragma: no cover
+                logger.debug("motion_controller.resolve_gesture failed: %s", exc)
+
+        result = await _trigger_livetalking_gesture(
+            client=client,
+            livetalking_base_url=rt.colab_livetalking_url,
+            gesture_id=payload.gesture_id,
+            gesture_map=rt.gestures,
+            sessionid=sessionid,
+            audiotype_override=resolved_audiotype,
+        )
+        response: dict[str, Any] = {
+            "ok": True,
+            **result,
+        }
+        if resolved_motion is not None:
+            response["motion"] = resolved_motion
+        return response
+
+    @application.get("/api/motion/status")
+    async def motion_status(request: Request) -> dict[str, Any]:
+        mc = getattr(request.app.state, "motion_controller", None)
+        if mc is None:
+            return {
+                "available": False,
+                "enabled": False,
+                "is_speaking": bool(getattr(request.app.state, "is_speaking", False)),
+            }
+        return {
+            "available": True,
+            "is_speaking": bool(getattr(request.app.state, "is_speaking", False)),
+            **mc.status(),
+        }
+
+    @application.post("/api/motion/toggle")
+    async def motion_toggle(
+        payload: MotionToggleRequest, request: Request
+    ) -> dict[str, Any]:
+        mc = getattr(request.app.state, "motion_controller", None)
+        if mc is None:
+            raise HTTPException(
+                status_code=503,
+                detail="AntiLoopMotionController module is not available",
+            )
+        mc.enabled = bool(payload.enabled)
+        return {
+            "ok": True,
+            "enabled": mc.enabled,
+            **mc.status(),
+        }
+
+    @application.get("/api/obs/status")
+    async def obs_status(request: Request) -> dict[str, Any]:
+        ob = getattr(request.app.state, "obs_bridge", None)
+        if ob is None:
+            return {
+                "available": False,
+                "enabled": False,
+                "connected": False,
+            }
+        return {
+            "available": True,
+            **ob.status(),
+        }
+
+    @application.get("/api/idle-script/status")
+    async def idle_script_status(request: Request) -> dict[str, Any]:
+        lines = getattr(request.app.state, "idle_script_lines", []) or []
+        return {
+            "enabled": bool(getattr(request.app.state, "idle_script_enabled", False)),
+            "interval_sec": float(
+                getattr(request.app.state, "idle_script_interval_sec", 20.0)
+            ),
+            "lines_count": len(lines),
+            "next_index": int(getattr(request.app.state, "idle_script_index", 0)),
+            "spoken_count": int(
+                getattr(request.app.state, "idle_script_spoken_count", 0)
+            ),
+            "last_line": str(getattr(request.app.state, "idle_script_last_line", "")),
+        }
+
+    @application.post("/api/idle-script/toggle")
+    async def idle_script_toggle(
+        payload: IdleScriptToggleRequest, request: Request
+    ) -> dict[str, Any]:
+        request.app.state.idle_script_enabled = bool(payload.enabled)
+        return {
+            "ok": True,
+            "enabled": request.app.state.idle_script_enabled,
+            "interval_sec": float(
+                getattr(request.app.state, "idle_script_interval_sec", 20.0)
+            ),
+            "lines_count": len(
+                getattr(request.app.state, "idle_script_lines", []) or []
+            ),
+        }
+
+    @application.post("/api/tiktok/connect")
+    async def tiktok_connect(
+        payload: TikTokConnectRequest, request: Request
+    ) -> dict[str, Any]:
+        rt = _get_runtime(request)
+        if TikTokLiveBridge is None:
+            raise HTTPException(
+                status_code=503,
+                detail="TikTokLiveBridge module is not available",
+            )
+
+        existing = getattr(request.app.state, "tiktok_bridge", None)
+        if existing is not None:
+            try:
+                stop_fn = getattr(existing, "disconnect", None) or getattr(
+                    existing, "stop", None
+                )
+                if stop_fn is not None:
+                    res = stop_fn()
+                    if inspect.isawaitable(res):
+                        await res
+            except Exception as exc:
+                logger.warning("Failed to disconnect previous TikTok bridge: %s", exc)
+            request.app.state.tiktok_bridge = None
+            request.app.state.tiktok_connected = False
+
+        async def _on_tiktok_event(event: Any) -> None:
+            request.app.state.tiktok_events_received = (
+                getattr(request.app.state, "tiktok_events_received", 0) + 1
+            )
+            logger.info("Received TikTok live event: %s", event)
+
+        try:
+            init_sig = inspect.signature(TikTokLiveBridge.__init__)
+            params = init_sig.parameters
+            kwargs: dict[str, Any] = {}
+            if "unique_id" in params:
+                kwargs["unique_id"] = payload.unique_id
+            if "on_event" in params:
+                kwargs["on_event"] = _on_tiktok_event
+            elif "callback" in params:
+                kwargs["callback"] = _on_tiktok_event
+            if "gift_interrupt_diamonds" in params:
+                kwargs["gift_interrupt_diamonds"] = rt.tiktok_gift_interrupt_diamonds
+
+            bridge = TikTokLiveBridge(**kwargs) if kwargs else TikTokLiveBridge(payload.unique_id)
+            start_fn = getattr(bridge, "connect", None) or getattr(bridge, "start", None)
+            if start_fn is not None:
+                res = start_fn()
+                if inspect.isawaitable(res):
+                    await res
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Failed to connect TikTok Live for {payload.unique_id}: {exc}",
+            ) from exc
+
+        rt.tiktok_unique_id = payload.unique_id
+        rt.tiktok_enabled = True
+        request.app.state.tiktok_bridge = bridge
+        request.app.state.tiktok_unique_id = payload.unique_id
+        request.app.state.tiktok_connected = True
+        return {
+            "ok": True,
+            "connected": True,
+            "unique_id": payload.unique_id,
+            "ai_disclosure_text": rt.tiktok_ai_disclosure_text,
+        }
+
+    @application.post("/api/tiktok/disconnect")
+    async def tiktok_disconnect(request: Request) -> dict[str, Any]:
+        rt = _get_runtime(request)
+        bridge = getattr(request.app.state, "tiktok_bridge", None)
+        if bridge is not None:
+            try:
+                stop_fn = getattr(bridge, "disconnect", None) or getattr(
+                    bridge, "stop", None
+                )
+                if stop_fn is not None:
+                    res = stop_fn()
+                    if inspect.isawaitable(res):
+                        await res
+            except Exception as exc:
+                logger.warning("Error disconnecting TikTok bridge: %s", exc)
+        request.app.state.tiktok_bridge = None
+        request.app.state.tiktok_connected = False
+        rt.tiktok_enabled = False
+        return {
+            "ok": True,
+            "connected": False,
+            "unique_id": getattr(request.app.state, "tiktok_unique_id", ""),
+        }
+
+    @application.get("/api/tiktok/status")
+    async def tiktok_status(request: Request) -> dict[str, Any]:
+        rt = _get_runtime(request)
+        bridge = getattr(request.app.state, "tiktok_bridge", None)
+        connected = bool(getattr(request.app.state, "tiktok_connected", False))
+        if bridge is not None:
+            if hasattr(bridge, "is_connected"):
+                val = bridge.is_connected
+                connected = bool(val() if callable(val) else val)
+            elif hasattr(bridge, "connected"):
+                connected = bool(bridge.connected)
+        return {
+            "available": TikTokLiveBridge is not None,
+            "enabled": rt.tiktok_enabled,
+            "connected": connected,
+            "unique_id": getattr(request.app.state, "tiktok_unique_id", rt.tiktok_unique_id),
+            "gift_interrupt_diamonds": rt.tiktok_gift_interrupt_diamonds,
+            "ai_disclosure_text": rt.tiktok_ai_disclosure_text,
+            "events_received": getattr(request.app.state, "tiktok_events_received", 0),
+        }
+
+    scripts_dir = Path(__file__).resolve().parent.parent / "data" / "scripts"
+    application.state.script_runner_task = None
+    application.state.script_runner_state = {
+        "running": False,
+        "script_id": None,
+        "current_cue_id": None,
+        "current_stage": None,
+        "cue_index": 0,
+        "total_cues": 0,
+    }
+
+    def _load_script_files() -> list[dict[str, Any]]:
+        results: list[dict[str, Any]] = []
+        if not scripts_dir.exists():
+            return results
+        for fp in sorted(scripts_dir.glob("*.json")):
+            try:
+                data = json.loads(fp.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and isinstance(data.get("cues"), list):
+                    data.setdefault("script_id", fp.stem)
+                    data.setdefault("title", fp.stem)
+                    results.append(data)
+            except Exception as exc:
+                logger.warning("Skipping invalid script JSON %s: %s", fp.name, exc)
+        return results
+
+    @application.get("/api/scripts")
+    async def list_scripts(request: Request) -> dict[str, Any]:
+        scripts = _load_script_files()
+        return {
+            "ok": True,
+            "scripts": [
+                {
+                    "script_id": s.get("script_id"),
+                    "title": s.get("title"),
+                    "description": s.get("description", ""),
+                    "loop": bool(s.get("loop", False)),
+                    "cue_count": len(s.get("cues") or []),
+                }
+                for s in scripts
+            ],
+            "runner": getattr(request.app.state, "script_runner_state", {}),
+        }
+
+    @application.post("/api/scripts/run")
+    async def run_script(payload: ScriptRunRequest, request: Request) -> dict[str, Any]:
+        rt = _get_runtime(request)
+        if not rt.colab_tts_url:
+            raise HTTPException(
+                status_code=400,
+                detail="COLAB_TTS_URL is not configured",
+            )
+        sessionid = (
+            payload.sessionid
+            if payload.sessionid is not None
+            else getattr(request.app.state, "last_sessionid", None)
+        )
+        if sessionid is None:
+            raise HTTPException(
+                status_code=400,
+                detail="No active WebRTC sessionid. Connect Avatar first.",
+            )
+
+        scripts = {str(s.get("script_id")): s for s in _load_script_files()}
+        script = scripts.get(payload.script_id)
+        if script is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Script '{payload.script_id}' not found in data/scripts/",
+            )
+        cues = script.get("cues") or []
+        if not cues:
+            raise HTTPException(status_code=400, detail="Script has no cues")
+
+        prev_task = getattr(request.app.state, "script_runner_task", None)
+        if prev_task is not None and not prev_task.done():
+            prev_task.cancel()
+            try:
+                await prev_task
+            except asyncio.CancelledError:
+                pass
+
+        should_loop = (
+            bool(payload.loop)
+            if payload.loop is not None
+            else bool(script.get("loop", False))
+        )
+        default_pause = float(script.get("default_pause_sec", 4.0))
+        app_ref = request.app
+
+        async def _cue_runner() -> None:
+            app_ref.state.script_runner_state = {
+                "running": True,
+                "script_id": payload.script_id,
+                "current_cue_id": None,
+                "current_stage": None,
+                "cue_index": 0,
+                "total_cues": len(cues),
+            }
+            try:
+                while True:
+                    for idx, cue in enumerate(cues):
+                        speech_raw = str(cue.get("speech_text") or "").strip()
+                        if not speech_raw:
+                            continue
+                        safe_text, _, _ = apply_tiktok_guardrail(speech_raw)
+                        if not safe_text:
+                            continue
+                        emotion = str(cue.get("emotion") or "neutral").strip() or "neutral"
+                        gesture_id = str(cue.get("gesture_id") or "idle").strip() or "idle"
+                        obs_action = str(cue.get("obs_action") or "none").strip() or "none"
+                        pause_sec = float(cue.get("pause_after_sec", default_pause))
+                        interruptible = bool(cue.get("interruptible", True))
+
+                        app_ref.state.script_runner_state.update(
+                            {
+                                "current_cue_id": cue.get("id", f"cue_{idx + 1}"),
+                                "current_stage": cue.get("stage", ""),
+                                "cue_index": idx + 1,
+                            }
+                        )
+
+                        # Yield politely if a live comment is currently being spoken
+                        while interruptible and getattr(app_ref.state, "is_speaking", False):
+                            await asyncio.sleep(0.5)
+
+                        rt_local = app_ref.state.runtime_config
+                        client_local = getattr(app_ref.state, "http_client", None)
+                        if client_local is None or not rt_local.colab_tts_url:
+                            return
+
+                        mc = getattr(app_ref.state, "motion_controller", None)
+                        resolved_audiotype: Optional[int] = None
+                        if mc is not None and gesture_id:
+                            try:
+                                resolved = mc.resolve_gesture(gesture_id, emotion)
+                                resolved_audiotype = resolved.get("audiotype")
+                            except Exception as exc:  # pragma: no cover
+                                logger.debug("Script cue resolve_gesture failed: %s", exc)
+
+                        if gesture_id and rt_local.colab_livetalking_url:
+                            asyncio.create_task(
+                                _trigger_livetalking_gesture(
+                                    client=client_local,
+                                    livetalking_base_url=rt_local.colab_livetalking_url,
+                                    gesture_id=gesture_id,
+                                    gesture_map=rt_local.gestures,
+                                    sessionid=sessionid,
+                                    audiotype_override=resolved_audiotype,
+                                    reinit=(gesture_id != "idle"),
+                                )
+                            )
+
+                        ob = getattr(app_ref.state, "obs_bridge", None)
+                        if ob is not None and obs_action and obs_action != "none":
+                            try:
+                                ob.handle_action(obs_action)
+                            except Exception as exc:  # pragma: no cover
+                                logger.debug("Script cue obs_action failed: %s", exc)
+
+                        speech_lock = getattr(app_ref.state, "speech_lock", None) or asyncio.Lock()
+                        should_interrupt = not interruptible
+                        if should_interrupt:
+                            app_ref.state.is_speaking = True
+                            try:
+                                await _call_speak_vn(
+                                    client=client_local,
+                                    tts_base_url=rt_local.colab_tts_url,
+                                    sessionid=sessionid,
+                                    text=safe_text,
+                                    interrupt=True,
+                                    emotion=emotion,
+                                )
+                            except Exception as exc:  # pragma: no cover
+                                logger.warning("Script cue %s failed: %s", cue.get("id"), exc)
+                            finally:
+                                app_ref.state.is_speaking = False
+                        else:
+                            async with speech_lock:
+                                app_ref.state.is_speaking = True
+                                try:
+                                    await _call_speak_vn(
+                                        client=client_local,
+                                        tts_base_url=rt_local.colab_tts_url,
+                                        sessionid=sessionid,
+                                        text=safe_text,
+                                        interrupt=False,
+                                        emotion=emotion,
+                                    )
+                                except Exception as exc:  # pragma: no cover
+                                    logger.warning("Script cue %s failed: %s", cue.get("id"), exc)
+                                finally:
+                                    app_ref.state.is_speaking = False
+
+                        await asyncio.sleep(max(0.5, pause_sec))
+                    if not should_loop:
+                        break
+            except asyncio.CancelledError:
+                raise
+            finally:
+                app_ref.state.script_runner_state["running"] = False
+
+        task = asyncio.create_task(_cue_runner())
+        request.app.state.script_runner_task = task
+        return {
+            "ok": True,
+            "running": True,
+            "script_id": payload.script_id,
+            "total_cues": len(cues),
+            "loop": should_loop,
+        }
+
+    @application.post("/api/scripts/stop")
+    async def stop_script(request: Request) -> dict[str, Any]:
+        task = getattr(request.app.state, "script_runner_task", None)
+        stopped = False
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            stopped = True
+        request.app.state.script_runner_task = None
+        state = getattr(request.app.state, "script_runner_state", {})
+        state["running"] = False
+        return {"ok": True, "stopped": stopped, "runner": state}
 
     return application
 

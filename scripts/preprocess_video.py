@@ -102,6 +102,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "full_imgs/ already exist."
         ),
     )
+    parser.add_argument(
+        "--loop-mode",
+        choices=("none", "boomerang"),
+        default="none",
+        help="Optional loop smoothing mode for base avatar video: 'none' or 'boomerang' (default: none).",
+    )
     return parser.parse_args(argv)
 
 
@@ -172,6 +178,7 @@ def run_ffmpeg_normalize(
     *,
     fps: int = 25,
     max_height: int = 720,
+    loop_mode: str = "none",
 ) -> None:
     """Normalize input video to exact CFR FPS, <= max_height, no audio, H.264 yuv420p."""
     ffmpeg_bin = shutil.which("ffmpeg")
@@ -179,11 +186,25 @@ def run_ffmpeg_normalize(
         raise VideoPreprocessError(
             "ffmpeg not found in PATH. Install it first (e.g. `brew install ffmpeg`)."
         )
+    if loop_mode not in ("none", "boomerang"):
+        raise VideoPreprocessError(
+            f"Unsupported --loop-mode '{loop_mode}' (expected 'none' or 'boomerang')."
+        )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     vf_filter = f"fps={fps},scale=-2:'min({max_height},ih)':flags=lanczos"
 
     def _build_cmd(cfr_flag: str) -> list[str]:
+        filter_args = (
+            [
+                "-filter_complex",
+                f"[0:v]{vf_filter},split[a][b];[b]reverse[r];[a][r]concat=n=2:v=1:a=0[v]",
+                "-map",
+                "[v]",
+            ]
+            if loop_mode == "boomerang"
+            else ["-vf", vf_filter]
+        )
         return [
             ffmpeg_bin,
             "-nostdin",
@@ -193,8 +214,7 @@ def run_ffmpeg_normalize(
             "error",
             "-i",
             str(input_path),
-            "-vf",
-            vf_filter,
+            *filter_args,
             cfr_flag,
             "cfr",
             "-r",
@@ -518,6 +538,7 @@ def preprocess_video(
     livetalking_dir: Path = Path("/content/LiveTalking"),
     run_genavatar_flag: bool = False,
     skip_if_exists: bool = False,
+    loop_mode: str = "none",
 ) -> dict[str, Any]:
     """Execute video normalization, ffprobe validation, and optional avatar cache generation."""
     if fps <= 0:
@@ -557,6 +578,7 @@ def preprocess_video(
         output_path,
         fps=fps,
         max_height=max_height,
+        loop_mode=loop_mode,
     )
 
     meta = probe_video(output_path)
@@ -602,6 +624,7 @@ def main(argv: list[str] | None = None) -> int:
             livetalking_dir=Path(args.livetalking_dir),
             run_genavatar_flag=args.run_genavatar,
             skip_if_exists=args.skip_if_exists,
+            loop_mode=args.loop_mode,
         )
         print(json.dumps(report, ensure_ascii=False))
         return 0

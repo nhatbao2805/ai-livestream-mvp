@@ -48,6 +48,9 @@ USE_ISOLATED_ENV="${USE_ISOLATED_ENV:-1}"
 VOICE_REF_PATH="${VOICE_REF_PATH:-${REPO_DIR}/data/voice_ref/ref_clean.wav}"
 RAW_AVATAR_VIDEO="${RAW_AVATAR_VIDEO:-${REPO_DIR}/data/avatar_ref/raw_host.mp4}"
 PROCESSED_AVATAR_VIDEO="${PROCESSED_AVATAR_VIDEO:-${REPO_DIR}/data/avatar_ref/processed_host_25fps.mp4}"
+CUSTOM_VIDEO_CONFIG="${CUSTOM_VIDEO_CONFIG:-${CACHE_DIR}/gesture_clips/custom_config.json}"
+GESTURE_CLIP_COUNT="${GESTURE_CLIP_COUNT:-7}"
+GESTURE_LOOP_MODE="${GESTURE_LOOP_MODE:-boomerang}"
 MAX_HEIGHT="${MAX_HEIGHT:-720}"
 BBOX_SHIFT="${BBOX_SHIFT:-0}"
 STUN_URL="${STUN_URL:-stun:stun.l.google.com:19302}"
@@ -354,7 +357,27 @@ if [ "${TTS_READY}" -ne 1 ]; then
 fi
 log_info "TTS service healthy: $(curl -fsS "${TTS_HEALTH_URL}")"
 
-# Build LiveTalking CLI arguments (include optional --batch_size / --stun if supported)
+# Auto-generate local gesture/idle clips if CUSTOM_VIDEO_CONFIG is missing and source video exists
+if [ -n "${CUSTOM_VIDEO_CONFIG}" ] && [ ! -f "${CUSTOM_VIDEO_CONFIG}" ]; then
+  GESTURE_SRC_VIDEO=""
+  if [ -f "${PROCESSED_AVATAR_VIDEO}" ]; then
+    GESTURE_SRC_VIDEO="${PROCESSED_AVATAR_VIDEO}"
+  elif [ -f "${RAW_AVATAR_VIDEO}" ]; then
+    GESTURE_SRC_VIDEO="${RAW_AVATAR_VIDEO}"
+  fi
+  if [ -n "${GESTURE_SRC_VIDEO}" ] && [ -f "${REPO_DIR}/scripts/prepare_gesture_clips.py" ]; then
+    GESTURE_OUT_DIR="$(dirname "${CUSTOM_VIDEO_CONFIG}")"
+    log_info "Generating ${GESTURE_CLIP_COUNT} ${GESTURE_LOOP_MODE} gesture clips into ${GESTURE_OUT_DIR}..."
+    "${PY_BIN}" "${REPO_DIR}/scripts/prepare_gesture_clips.py" \
+      --input "${GESTURE_SRC_VIDEO}" \
+      --out-dir "${GESTURE_OUT_DIR}" \
+      --count "${GESTURE_CLIP_COUNT}" \
+      --loop-mode "${GESTURE_LOOP_MODE}" \
+      --max-height "${MAX_HEIGHT}" || log_warn "Gesture clip generation failed; continuing without customvideo_config."
+  fi
+fi
+
+# Build LiveTalking CLI arguments (include optional --batch_size / --stun / --customvideo_config if supported)
 LT_ARGS=(
   app.py
   --transport webrtc
@@ -370,6 +393,10 @@ if printf '%s' "${LT_HELP}" | grep -q -- '--batch_size'; then
 fi
 if [ -n "${STUN_URL}" ] && printf '%s' "${LT_HELP}" | grep -q -- '--stun'; then
   LT_ARGS+=(--stun "${STUN_URL}")
+fi
+if [ -n "${CUSTOM_VIDEO_CONFIG}" ] && [ -f "${CUSTOM_VIDEO_CONFIG}" ] && printf '%s' "${LT_HELP}" | grep -q -- '--customvideo_config'; then
+  log_info "Enabling custom gesture/idle clips: ${CUSTOM_VIDEO_CONFIG}"
+  LT_ARGS+=(--customvideo_config "${CUSTOM_VIDEO_CONFIG}")
 fi
 
 (

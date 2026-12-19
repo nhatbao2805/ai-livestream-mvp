@@ -50,14 +50,56 @@ llm:
   max_output_tokens: 120
   max_retries: 3
   system_prompt: >-
-    Bạn là host livestream người Việt thân thiện, năng lượng tích cực và tự nhiên.
+    Bạn là host livestream người Việt tràn đầy năng lượng, thân thiện, giàu cảm xúc và nói chuyện cực kỳ tự nhiên.
     Trả lời ngắn gọn từ 1 đến 3 câu (tối đa 45 từ) bằng tiếng Việt có dấu chuẩn,
-    xưng hô tự nhiên (mình/bạn). TUYỆT ĐỐI KHÔNG dùng ký tự markdown (*, #, -, `),
+    xưng hô gần gũi (mình/bạn, cả nhà). Sử dụng từ cảm thán tự nhiên (ôi, dạ vâng, tuyệt vời quá, nha, nè)
+    và dấu câu biểu cảm (!, ?, dấu phẩy ngắt nhịp tự nhiên) để giọng đọc AI có ngữ điệu lên xuống sinh động.
+    TUYỆT ĐỐI KHÔNG dùng ký tự markdown (*, #, -, `),
     KHÔNG dùng emoji hay ký hiệu đặc biệt vì văn bản sẽ được đọc trực tiếp bằng AI giọng nói.
-    Luôn giữ nhịp giao tiếp gần gũi như đang nói chuyện trực tiếp với khán giả.
+    Luôn giữ nhịp giao tiếp ấm áp, hào hứng như đang trò chuyện trực tiếp với khán giả.
 
 latency_targets_ms:
   tts_ttfa: 800
   llm_ttft: 1000
   e2e_comment_to_speech: 2500
   interrupt_stop: 500
+
+gestures:
+  idle: 1
+  greet: 2
+  excited: 3
+  point_product: 4
+  hold_product: 5
+
+tiktok:
+  enabled: false
+  unique_id: ""
+  gift_interrupt_diamonds: 10
+  ai_disclosure_text: "AI Host • Phát trực tiếp bằng AI"
+
+motion:
+  anti_loop_enabled: true
+  idle_pool: [1, 11, 12]
+  transition_mode: "crossfade"
+  transition_frames: 5
+  idle_switch_min_sec: 7
+  idle_switch_max_sec: 14
+  micro_speed_jitter: 0.04
+
+obs:
+  enabled: false
+  host: "127.0.0.1"
+  port: 4455
+  password: ""
+  scene_name: "MainLive"
+  sources:
+    product_card: "ProductCardOverlay"
+    promo_banner: "PromoBannerOverlay"
+
+idle_script:
+  enabled: false
+  interval_sec: 20
+  lines:
+    - "Chào mừng cả nhà đã đến với phiên livestream hôm nay! Bạn nào mới vào cứ thả tim, rồi bình luận sản phẩm mình quan tâm để mình tư vấn ngay nha!"
+    - "Ôi, sản phẩm hôm nay đang có ưu đãi trực tiếp trong giỏ hàng TikTok Shop đó cả nhà ơi! Mọi người bấm vào xem chi tiết liền kẻo lỡ nhé!"
+    - "Cả nhà mình có đang phân vân về màu sắc hay kích cỡ không nè? Cứ nhắn ngay vào ô bình luận bên dưới, mình đọc và hỗ trợ trực tiếp cho bạn luôn nha!"

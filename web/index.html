@@ -483,13 +483,47 @@
       overflow: hidden;
     }
 
-    /* Clean unobstructed video frame — zero overlays on active stream */
+    /* Clean unobstructed video frame — optional compliant AI disclosure badge */
     #avatarVideo {
       width: 100%;
       height: 100%;
       display: block;
       object-fit: contain;
       background-color: var(--semantic-color-bg-stage);
+    }
+
+    .ai-disclosure-badge {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      z-index: 3;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 11px;
+      border-radius: var(--radius-pill);
+      background-color: rgba(11, 13, 18, 0.72);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      border: 1px solid rgba(244, 245, 247, 0.2);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--semantic-color-text-inverse);
+      letter-spacing: 0.01em;
+      pointer-events: none;
+      user-select: none;
+    }
+
+    .ai-disclosure-badge[hidden] {
+      display: none;
+    }
+
+    .ai-disclosure-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background-color: var(--semantic-color-status-info);
+      flex-shrink: 0;
     }
 
     .stage-placeholder {
@@ -570,6 +604,53 @@
       font-size: 12px;
       font-weight: 600;
       color: var(--semantic-color-text-inverse-muted);
+    }
+
+    /* Stage Subpanels: TikTok LIVE & Gesture Controls */
+    .stage-subpanel {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 14px 16px;
+      background-color: var(--semantic-color-bg-surface);
+      border-top: 1px solid var(--semantic-color-border-subtle);
+    }
+
+    .tiktok-form {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      gap: 10px;
+      align-items: end;
+    }
+
+    .gesture-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .gesture-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: var(--radius-pill);
+      background-color: var(--semantic-color-bg-input);
+      border: 1px solid var(--semantic-color-border-subtle);
+      font-size: 12px;
+      color: var(--semantic-color-text-inverse-subtle);
+    }
+
+    .gesture-tag strong {
+      color: var(--semantic-color-text-accent-inverse);
+      font-weight: 600;
+    }
+
+    .gesture-btn.is-active {
+      background-color: var(--semantic-color-status-info-bg);
+      border-color: rgba(96, 165, 250, 0.5);
+      color: var(--semantic-color-text-inverse);
     }
 
     /* === Right Column: Control Tabs === */
@@ -840,7 +921,8 @@
       }
 
       .tunnel-bar,
-      .comment-row {
+      .comment-row,
+      .tiktok-form {
         grid-template-columns: minmax(0, 1fr);
       }
 
@@ -961,7 +1043,12 @@
       <!-- LEFT COLUMN: LIVE AVATAR STAGE -->
       <section class="panel stage-panel" aria-label="Khung hình phát trực tiếp Avatar">
         <div class="stage-frame">
+          <div id="aiDisclosureBadge" class="ai-disclosure-badge" role="note" aria-label="Thông báo nội dung AI" hidden>
+            <span class="ai-disclosure-dot" aria-hidden="true"></span>
+            <span>AI Host • Phát trực tiếp bằng AI</span>
+          </div>
           <video id="avatarVideo" autoplay playsinline></video>
+          <audio id="avatarAudio" autoplay playsinline></audio>
           <div id="videoPlaceholder" class="stage-placeholder">
             <div class="placeholder-icon" aria-hidden="true">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -984,12 +1071,120 @@
             <button type="button" id="muteBtn" class="btn btn-secondary" aria-pressed="false">
               Tắt tiếng
             </button>
+            <label class="checkbox-label" title="Hiển thị nhãn minh bạch AI trên khung hình khi phát lên TikTok LIVE">
+              <input type="checkbox" id="aiDisclosureToggle" />
+              <span>Nhãn AI Disclosure</span>
+            </label>
           </div>
 
           <div class="session-meta" title="Session ID hiện tại của LiveTalking">
             <span>Session ID:</span>
             <span id="sessionIdReadout" class="session-value">Chưa kết nối</span>
           </div>
+        </div>
+
+        <!-- TIKTOK LIVE CONNECTION PANEL -->
+        <div class="stage-subpanel" aria-label="Kết nối TikTok LIVE">
+          <div class="section-header">
+            <h2 class="section-title">TikTok LIVE</h2>
+            <span class="status-pill" id="tiktokStatusPill" data-state="offline">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="tiktokStatusText">TikTok: Chưa kết nối</span>
+            </span>
+          </div>
+
+          <form id="tiktokForm" class="tiktok-form" autocomplete="off">
+            <div class="field-group">
+              <label class="field-label" for="tiktokUsernameInput">Tài khoản TikTok (@username)</label>
+              <input
+                type="text"
+                id="tiktokUsernameInput"
+                class="text-input"
+                placeholder="@ten_kenh_tiktok"
+                spellcheck="false"
+              />
+            </div>
+
+            <button type="submit" id="tiktokConnectBtn" class="btn btn-primary">
+              Kết nối
+            </button>
+
+            <button type="button" id="tiktokDisconnectBtn" class="btn btn-secondary" disabled>
+              Ngắt kết nối
+            </button>
+          </form>
+
+          <div id="tiktokFeedback" class="inline-feedback" aria-live="polite"></div>
+        </div>
+
+        <!-- GESTURE / ACTION CONTROL PANEL -->
+        <div class="stage-subpanel" aria-label="Điều khiển cử chỉ và cảm xúc Avatar">
+          <div class="section-header">
+            <h2 class="section-title">Cử chỉ &amp; Hành động (Gesture)</h2>
+            <div class="gesture-meta">
+              <span class="gesture-tag">
+                <span>Gesture:</span>
+                <strong id="activeGestureReadout">idle</strong>
+              </span>
+              <span class="gesture-tag">
+                <span>Emotion:</span>
+                <strong id="activeEmotionReadout">--</strong>
+              </span>
+            </div>
+          </div>
+
+          <div class="samples-grid" role="group" aria-label="Nút thử cử chỉ nhanh">
+            <button type="button" class="chip-btn gesture-btn is-active" data-gesture="idle">
+              Idle
+            </button>
+            <button type="button" class="chip-btn gesture-btn" data-gesture="greet">
+              Chào (Greet)
+            </button>
+            <button type="button" class="chip-btn gesture-btn" data-gesture="excited">
+              Hào hứng (Excited)
+            </button>
+            <button type="button" class="chip-btn gesture-btn" data-gesture="point_product">
+              Chỉ sản phẩm
+            </button>
+            <button type="button" class="chip-btn gesture-btn" data-gesture="hold_product">
+              Cầm sản phẩm
+            </button>
+          </div>
+
+          <div id="gestureFeedback" class="inline-feedback" aria-live="polite"></div>
+        </div>
+
+        <!-- ANTI-LOOP MOTION CONTROL PANEL -->
+        <div class="stage-subpanel" aria-label="Điều khiển chuyển động Anti-Loop Motion">
+          <div class="section-header">
+            <h2 class="section-title">Anti-Loop Motion</h2>
+            <div class="gesture-meta">
+              <span class="status-pill" id="motionStatusPill" data-state="offline">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span id="motionStatusText">Motion: Tắt</span>
+              </span>
+              <button type="button" id="motionToggleBtn" class="btn btn-secondary">
+                Bật Anti-Loop
+              </button>
+            </div>
+          </div>
+
+          <div class="gesture-meta">
+            <span class="gesture-tag">
+              <span>Clip / Audiotype:</span>
+              <strong id="motionClipReadout">--</strong>
+            </span>
+            <span class="gesture-tag">
+              <span>Transition:</span>
+              <strong id="motionTransitionReadout">--</strong>
+            </span>
+            <span class="gesture-tag">
+              <span>Idle switches:</span>
+              <strong id="motionSwitchesReadout">0</strong>
+            </span>
+          </div>
+
+          <div id="motionFeedback" class="inline-feedback" aria-live="polite"></div>
         </div>
       </section>
 
@@ -1063,7 +1258,7 @@
 
             <div class="form-footer">
               <label class="checkbox-label">
-                <input type="checkbox" id="scriptInterruptCheck" checked />
+                <input type="checkbox" id="scriptInterruptCheck" />
                 <span>Ngắt câu đang nói (Interrupt)</span>
               </label>
 
@@ -1074,6 +1269,27 @@
 
             <div id="speakFeedback" class="inline-feedback" aria-live="polite"></div>
           </form>
+
+          <div class="samples-block" style="margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border-subtle, rgba(255,255,255,0.08));">
+            <div class="section-header">
+              <h2 class="section-title">Kịch bản tự động (Video-Synced)</h2>
+              <span class="section-hint" id="autoScriptStatus">Chưa chạy</span>
+            </div>
+            <div class="field-group" style="gap: 10px; margin-top: 8px;">
+              <select id="autoScriptSelect" class="textarea-input" style="min-height: 38px; padding: 8px 10px;" aria-label="Chọn kịch bản tự động">
+                <option value="">Đang tải danh sách kịch bản...</option>
+              </select>
+              <div class="form-footer" style="gap: 8px;">
+                <button type="button" id="autoScriptRunBtn" class="btn btn-primary">
+                  Chạy kịch bản
+                </button>
+                <button type="button" id="autoScriptStopBtn" class="btn btn-ghost">
+                  Dừng
+                </button>
+              </div>
+              <div id="autoScriptFeedback" class="inline-feedback" aria-live="polite"></div>
+            </div>
+          </div>
         </div>
 
         <!-- TAB 2: MODE 2 — MÔ PHỎNG COMMENT LIVESTREAM -->
@@ -1127,7 +1343,7 @@
 
             <div class="form-footer">
               <label class="checkbox-label">
-                <input type="checkbox" id="commentInterruptCheck" checked />
+                <input type="checkbox" id="commentInterruptCheck" />
                 <span>Ngắt câu đang nói (Interrupt)</span>
               </label>
 
@@ -1154,5 +1370,79 @@
   </div>
 
   <script src="/app.js" defer></script>
+  <script>
+    (function () {
+      const selectEl = document.getElementById("autoScriptSelect");
+      const runBtn = document.getElementById("autoScriptRunBtn");
+      const stopBtn = document.getElementById("autoScriptStopBtn");
+      const statusEl = document.getElementById("autoScriptStatus");
+      const feedbackEl = document.getElementById("autoScriptFeedback");
+      if (!selectEl || !runBtn || !stopBtn) return;
+
+      async function loadScripts() {
+        try {
+          const res = await fetch("/api/scripts");
+          const data = await res.json();
+          const list = Array.isArray(data.scripts) ? data.scripts : [];
+          selectEl.innerHTML = "";
+          if (!list.length) {
+            const opt = document.createElement("option");
+            opt.value = "";
+            opt.textContent = "Chưa có kịch bản trong data/scripts/";
+            selectEl.appendChild(opt);
+            return;
+          }
+          list.forEach((s) => {
+            const opt = document.createElement("option");
+            opt.value = s.script_id;
+            opt.textContent = `${s.title} (${s.cue_count} chặng)`;
+            selectEl.appendChild(opt);
+          });
+          if (data.runner && data.runner.running) {
+            statusEl.textContent = `Đang chạy (${data.runner.cue_index}/${data.runner.total_cues})`;
+          }
+        } catch (err) {
+          feedbackEl.textContent = "Không tải được danh sách kịch bản.";
+        }
+      }
+
+      runBtn.addEventListener("click", async () => {
+        const scriptId = selectEl.value;
+        if (!scriptId) {
+          feedbackEl.textContent = "Vui lòng chọn một kịch bản trước.";
+          return;
+        }
+        feedbackEl.textContent = "Đang khởi chạy kịch bản...";
+        try {
+          const res = await fetch("/api/scripts/run", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ script_id: scriptId }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            feedbackEl.textContent = data.detail || "Không thể chạy kịch bản.";
+            return;
+          }
+          statusEl.textContent = `Đang chạy (${data.total_cues} chặng)`;
+          feedbackEl.textContent = `Đã bật kịch bản "${scriptId}".`;
+        } catch (err) {
+          feedbackEl.textContent = "Lỗi kết nối tới /api/scripts/run.";
+        }
+      });
+
+      stopBtn.addEventListener("click", async () => {
+        try {
+          await fetch("/api/scripts/stop", { method: "POST" });
+          statusEl.textContent = "Đã dừng";
+          feedbackEl.textContent = "Đã dừng kịch bản tự động.";
+        } catch (err) {
+          feedbackEl.textContent = "Lỗi kết nối tới /api/scripts/stop.";
+        }
+      });
+
+      window.addEventListener("DOMContentLoaded", loadScripts);
+    })();
+  </script>
 </body>
 </html>
