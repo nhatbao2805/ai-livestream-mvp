@@ -31,6 +31,40 @@ def build_clip_specs(count: int) -> list[tuple[str, int]]:
     return specs
 
 
+def _probe_duration(input_path: Path) -> float:
+    """Probe input video duration in seconds via ffprobe."""
+    ffprobe_bin = shutil.which("ffprobe")
+    if not ffprobe_bin:
+        raise RuntimeError(
+            "ffprobe is not installed or not on PATH. Install ffmpeg/ffprobe and retry."
+        )
+    proc = subprocess.run(
+        [
+            ffprobe_bin,
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(input_path),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"ffprobe failed for {input_path} (exit {proc.returncode}): {proc.stderr.strip()}"
+        )
+    try:
+        duration = float((proc.stdout or "").strip())
+    except ValueError as exc:
+        raise RuntimeError(f"Could not parse duration from ffprobe output: {proc.stdout!r}") from exc
+    if duration <= 0.0:
+        raise RuntimeError(f"Input video duration must be positive (got {duration}s).")
+    return duration
+
+
 def prepare_clips(
     input_path: Path,
     out_dir: Path,
@@ -50,6 +84,10 @@ def prepare_clips(
     if loop_mode not in ("boomerang", "hard"):
         raise ValueError(f"Unsupported loop_mode '{loop_mode}' (expected 'boomerang' or 'hard').")
 
+    duration = _probe_duration(input_path)
+    eff_clip_sec = min(clip_sec, max(2.0, duration * 0.55), duration)
+    max_start = max(0.0, duration - eff_clip_sec)
+
     out_dir.mkdir(parents=True, exist_ok=True)
     specs = build_clip_specs(count)
     custom_entries: list[dict[str, object]] = []
@@ -57,7 +95,7 @@ def prepare_clips(
     base_vf = f"fps={fps},scale=-2:'min({max_height},ih)':flags=lanczos"
 
     for idx, (name, audiotype) in enumerate(specs):
-        start_sec = idx * clip_sec
+        start_sec = (max_start * idx / (len(specs) - 1)) if len(specs) > 1 else 0.0
         out_file = out_dir / f"{name}.mp4"
         cmd = [
             ffmpeg_bin,
@@ -67,7 +105,7 @@ def prepare_clips(
             "-i",
             str(input_path),
             "-t",
-            f"{clip_sec:.2f}",
+            f"{eff_clip_sec:.2f}",
         ]
         if loop_mode == "boomerang":
             cmd.extend(
@@ -127,11 +165,11 @@ def prepare_clips(
 
         # Generate matching silent 16kHz mono PCM16 WAV for LiveTalking audiopath
         frame_count = sum(1 for p in img_dir.iterdir() if p.suffix.lower() == ".jpg")
-        actual_duration = (
-            (frame_count / float(fps))
-            if frame_count > 0
-            else clip_sec * (2.0 if loop_mode == "boomerang" else 1.0)
-        )
+        if frame_count <= 0:
+            raise RuntimeError(
+                f"Extracted 0 JPEG frames for {out_file.name} (start={start_sec:.2f}s, t={eff_clip_sec:.2f}s, input duration={duration:.2f}s)."
+            )
+        actual_duration = frame_count / float(fps)
         wav_path = out_dir / f"{name}.wav"
         sample_rate = 16000
         num_samples = max(1, int(round(actual_duration * sample_rate)))
