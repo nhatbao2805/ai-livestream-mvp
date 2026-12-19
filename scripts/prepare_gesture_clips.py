@@ -8,6 +8,7 @@ import json
 import shutil
 import subprocess
 import sys
+import wave
 from pathlib import Path
 
 DEFAULT_CLIP_SPECS: list[tuple[str, int]] = [
@@ -104,12 +105,48 @@ def prepare_clips(
                 f"ffmpeg failed for {out_file.name} (exit {proc.returncode}): {proc.stderr.strip()}"
             )
 
+        # Extract JPEG frames into <out_dir>/<name>_imgs/%08d.jpg for LiveTalking load_custom_video()
+        img_dir = out_dir / f"{name}_imgs"
+        if img_dir.exists():
+            shutil.rmtree(img_dir)
+        img_dir.mkdir(parents=True, exist_ok=True)
+        extract_cmd = [
+            ffmpeg_bin,
+            "-y",
+            "-i",
+            str(out_file),
+            "-q:v",
+            "2",
+            str(img_dir / "%08d.jpg"),
+        ]
+        extract_proc = subprocess.run(extract_cmd, capture_output=True, text=True)
+        if extract_proc.returncode != 0:
+            raise RuntimeError(
+                f"ffmpeg frame extraction failed for {out_file.name} (exit {extract_proc.returncode}): {extract_proc.stderr.strip()}"
+            )
+
+        # Generate matching silent 16kHz mono PCM16 WAV for LiveTalking audiopath
+        frame_count = sum(1 for p in img_dir.iterdir() if p.suffix.lower() == ".jpg")
+        actual_duration = (
+            (frame_count / float(fps))
+            if frame_count > 0
+            else clip_sec * (2.0 if loop_mode == "boomerang" else 1.0)
+        )
+        wav_path = out_dir / f"{name}.wav"
+        sample_rate = 16000
+        num_samples = max(1, int(round(actual_duration * sample_rate)))
+        with wave.open(str(wav_path), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sample_rate)
+            wf.writeframes(b"\x00\x00" * num_samples)
+
         custom_entries.append(
             {
                 "audiotype": audiotype,
                 "name": name,
-                "imgpath": str(out_file.resolve()),
-                "audiopath": "",
+                "imgpath": str(img_dir.resolve()),
+                "audiopath": str(wav_path.resolve()),
                 "fps": fps,
             }
         )

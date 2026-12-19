@@ -515,81 +515,6 @@
     }
   }
 
-  function preferH264Codec(transceiver) {
-    try {
-      if (!transceiver || typeof transceiver.setCodecPreferences !== 'function') {
-        return;
-      }
-      const caps =
-        (typeof RTCRtpReceiver !== 'undefined' && RTCRtpReceiver.getCapabilities
-          ? RTCRtpReceiver.getCapabilities('video')
-          : null) ||
-        (typeof RTCRtpSender !== 'undefined' && RTCRtpSender.getCapabilities
-          ? RTCRtpSender.getCapabilities('video')
-          : null);
-      if (!caps || !Array.isArray(caps.codecs) || caps.codecs.length === 0) {
-        return;
-      }
-      const h264 = caps.codecs.filter((c) => c.mimeType && c.mimeType.toLowerCase() === 'video/h264');
-      if (h264.length === 0) {
-        return;
-      }
-      const others = caps.codecs.filter((c) => !c.mimeType || c.mimeType.toLowerCase() !== 'video/h264');
-      transceiver.setCodecPreferences([...h264, ...others]);
-    } catch (_) {
-      // Safe fallback when browser restricts setCodecPreferences
-    }
-  }
-
-  function mungeVideoBitrateSdp(
-    sdp,
-    { asKbps = 3000, minKbps = 1500, startKbps = 2500, maxKbps = 4000 } = {}
-  ) {
-    if (!sdp || typeof sdp !== 'string') {
-      return sdp;
-    }
-    const lineEnding = sdp.includes('\r\n') ? '\r\n' : '\n';
-    const lines = sdp.split(/\r?\n/);
-    const out = [];
-    let inVideo = false;
-    let addedBandwidth = false;
-    const bitrateParams = `x-google-min-bitrate=${minKbps};x-google-start-bitrate=${startKbps};x-google-max-bitrate=${maxKbps}`;
-
-    for (let i = 0; i < lines.length; i += 1) {
-      let line = lines[i];
-      if (line.startsWith('m=video')) {
-        inVideo = true;
-        addedBandwidth = false;
-        out.push(line);
-        continue;
-      }
-      if (line.startsWith('m=')) {
-        inVideo = false;
-        out.push(line);
-        continue;
-      }
-
-      if (inVideo) {
-        if (line.startsWith('b=AS:')) {
-          out.push(`b=AS:${asKbps}`);
-          addedBandwidth = true;
-          continue;
-        }
-        if (line.startsWith('c=') && !addedBandwidth) {
-          out.push(line);
-          out.push(`b=AS:${asKbps}`);
-          addedBandwidth = true;
-          continue;
-        }
-        if (line.startsWith('a=fmtp:') && !line.includes('x-google-min-bitrate')) {
-          line = `${line};${bitrateParams}`;
-        }
-      }
-      out.push(line);
-    }
-    return out.join(lineEnding);
-  }
-
   async function connectWebRTC() {
     hideAlert();
     disconnectWebRTC(true);
@@ -613,8 +538,7 @@
       state.pc = pc;
       state.remoteStream = new MediaStream();
 
-      const videoTransceiver = pc.addTransceiver('video', { direction: 'recvonly' });
-      preferH264Codec(videoTransceiver);
+      pc.addTransceiver('video', { direction: 'recvonly' });
       pc.addTransceiver('audio', { direction: 'recvonly' });
 
       pc.ontrack = (event) => {
@@ -682,11 +606,10 @@
       }
 
       const localDesc = pc.localDescription;
-      const mungedOfferSdp = mungeVideoBitrateSdp(localDesc.sdp);
       const answer = await apiJson('/api/webrtc/offer', {
         method: 'POST',
         body: JSON.stringify({
-          sdp: mungedOfferSdp,
+          sdp: localDesc.sdp,
           type: localDesc.type,
         }),
       });
@@ -701,7 +624,7 @@
 
       setSessionId(answer.sessionid);
       await pc.setRemoteDescription({
-        sdp: mungeVideoBitrateSdp(answer.sdp),
+        sdp: answer.sdp,
         type: answer.type || 'answer',
       });
     } catch (err) {
