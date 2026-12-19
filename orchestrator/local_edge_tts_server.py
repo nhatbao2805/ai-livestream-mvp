@@ -37,25 +37,53 @@ except ImportError:  # pragma: no cover
 
 logger = logging.getLogger("orchestrator.local_edge_tts_server")
 DEFAULT_VOICE = os.getenv("EDGE_TTS_VOICE", "vi-VN-HoaiMyNeural")
-EDGE_TTS_TIMEOUT_SEC = 20.0
+EDGE_TTS_TIMEOUT_SEC = 12.0
+EDGE_TTS_PROSODY_BUDGET_SEC = 16.5
+EDGE_TTS_TOTAL_BUDGET_SEC = 27.5
+EDGE_TTS_INNER_MAX_RETRIES = 1
+EDGE_TTS_INNER_RETRY_DELAY = 0.2
 
+# Probe findings on edge-tts 7.4.2 (`vi-VN-HoaiMyNeural` / `vi-VN-NamMinhNeural`):
+# `mkssml()` always emits `<prosody pitch=... rate=... volume=...>`, and cold uncached
+# requests intermittently drop at ~2.6-3.0s with ConnectionClosedBeforeAudio (1006)
+# regardless of prosody kwargs (even raw SSML with no <prosody> tag drops similarly).
+# Omitting no-op "+0%" / "+0Hz" kwargs keeps requests minimal; retrying across more
+# WebSocket attempts + a plain-default prosody retry before `macos-say-fallback`
+# avoids unnecessary fallback while staying inside llm_responder's 30s HTTP timeout.
 EMOTION_PROSODY_MAP: dict[str, dict[str, str]] = {
-    "neutral": {"rate": "+4%", "pitch": "+2Hz", "volume": "+0%"},
+    "neutral": {"rate": "+4%", "pitch": "+2Hz"},
     "happy": {"rate": "+7%", "pitch": "+4Hz", "volume": "+2%"},
     "excited": {"rate": "+12%", "pitch": "+6Hz", "volume": "+5%"},
-    "empathetic": {"rate": "-5%", "pitch": "-2Hz", "volume": "+0%"},
+    "empathetic": {"rate": "-5%", "pitch": "-2Hz"},
     "confident": {"rate": "+5%", "pitch": "+1Hz", "volume": "+3%"},
     "friendly": {"rate": "+6%", "pitch": "+3Hz", "volume": "+1%"},
-    "warm": {"rate": "+2%", "pitch": "+1Hz", "volume": "+0%"},
+    "warm": {"rate": "+2%", "pitch": "+1Hz"},
 }
 
 
 def resolve_emotion_prosody(emotion: Optional[str]) -> tuple[str, dict[str, str]]:
-    """Map an emotion label to Edge-TTS (rate, pitch, volume) prosody settings."""
+    """Map an emotion label to Edge-TTS prosody kwargs (omitting no-op defaults)."""
     key = (emotion or "neutral").strip().lower()
     if key not in EMOTION_PROSODY_MAP:
         key = "neutral"
-    return key, EMOTION_PROSODY_MAP[key]
+    return key, dict(EMOTION_PROSODY_MAP[key])
+
+
+def _filter_prosody_kwargs(
+    *,
+    rate: Optional[str] = None,
+    pitch: Optional[str] = None,
+    volume: Optional[str] = None,
+) -> dict[str, str]:
+    """Return only non-default Edge-TTS prosody kwargs to pass to Communicate()."""
+    kwargs: dict[str, str] = {}
+    if rate is not None and rate != "+0%":
+        kwargs["rate"] = rate
+    if pitch is not None and pitch != "+0Hz":
+        kwargs["pitch"] = pitch
+    if volume is not None and volume != "+0%":
+        kwargs["volume"] = volume
+    return kwargs
 
 app = FastAPI(title="AI Livestream MVP — Local Edge-TTS Server", version="0.2.0")
 
@@ -83,16 +111,19 @@ async def _synthesize_edge_once(
     text: str,
     voice: str,
     *,
-    rate: str = "+4%",
-    pitch: str = "+2Hz",
-    volume: str = "+0%",
+    rate: Optional[str] = None,
+    pitch: Optional[str] = None,
+    volume: Optional[str] = None,
+    max_retries: int = EDGE_TTS_INNER_MAX_RETRIES,
+    retry_delay: float = EDGE_TTS_INNER_RETRY_DELAY,
 ) -> bytes:
+    prosody_kwargs = _filter_prosody_kwargs(rate=rate, pitch=pitch, volume=volume)
     communicate = edge_tts.Communicate(
         text=text,
         voice=voice,
-        rate=rate,
-        pitch=pitch,
-        volume=volume,
+        max_retries=max_retries,
+        retry_delay=retry_delay,
+        **prosody_kwargs,
     )
     chunks: list[bytes] = []
     async for chunk in communicate.stream():
@@ -165,62 +196,134 @@ def _convert_to_wav_16k_mono(audio_bytes: bytes, input_ext: str) -> bytes:
                     pass
 
 
+def _format_exc_reason(exc: Exception, timeout_sec: float) -> str:
+    return (
+        f"timeout>{timeout_sec:.1f}s"
+        if isinstance(exc, TimeoutError)
+        else f"{type(exc).__name__}: {exc}"
+    )
+
+
 async def synthesize_audio(
     text: str,
     voice: str = DEFAULT_VOICE,
     emotion: str = "neutral",
-    max_retries: int = 1,
+    max_retries: int = 3,
 ) -> tuple[bytes, str, str, str, dict[str, str]]:
     resolved_emotion, prosody = resolve_emotion_prosody(emotion)
+    prosody_kwargs = _filter_prosody_kwargs(
+        rate=prosody.get("rate"),
+        pitch=prosody.get("pitch"),
+        volume=prosody.get("volume"),
+    )
+    t_start = time.perf_counter()
     logger.info(
-        "Synthesizing Edge-TTS voice=%s emotion=%s rate=%s pitch=%s volume=%s",
+        "Synthesizing Edge-TTS voice=%s emotion=%s params=%s max_retries=%d (inner_retries=%d)",
         voice,
         resolved_emotion,
-        prosody["rate"],
-        prosody["pitch"],
-        prosody["volume"],
+        prosody_kwargs,
+        max_retries,
+        EDGE_TTS_INNER_MAX_RETRIES,
     )
     last_exc: Optional[Exception] = None
+    attempts_run = 0
     for attempt in range(max_retries):
+        elapsed = time.perf_counter() - t_start
+        if attempt > 0 and elapsed >= EDGE_TTS_PROSODY_BUDGET_SEC:
+            logger.warning(
+                "Skipping remaining Edge-TTS prosody retries after %.2fs to reserve budget for plain default prosody",
+                elapsed,
+            )
+            break
+        attempts_run += 1
+        attempt_t0 = time.perf_counter()
         try:
             audio = await asyncio.wait_for(
-                _synthesize_edge_once(
-                    text,
-                    voice,
-                    rate=prosody["rate"],
-                    pitch=prosody["pitch"],
-                    volume=prosody["volume"],
-                ),
+                _synthesize_edge_once(text, voice, **prosody_kwargs),
                 timeout=EDGE_TTS_TIMEOUT_SEC,
             )
-            return audio, "edge-tts", ".mp3", resolved_emotion, prosody
+            attempt_ms = (time.perf_counter() - attempt_t0) * 1000.0
+            logger.info(
+                "Edge-TTS succeeded voice=%s emotion=%s attempt=%d/%d params=%s bytes=%d (%.0fms)",
+                voice,
+                resolved_emotion,
+                attempt + 1,
+                max_retries,
+                prosody_kwargs,
+                len(audio),
+                attempt_ms,
+            )
+            return audio, "edge-tts", ".mp3", resolved_emotion, prosody_kwargs
         except Exception as exc:
             last_exc = exc
-            reason = (
-                f"timeout>{EDGE_TTS_TIMEOUT_SEC:.1f}s"
-                if isinstance(exc, TimeoutError)
-                else f"{type(exc).__name__}: {exc}"
-            )
+            attempt_ms = (time.perf_counter() - attempt_t0) * 1000.0
+            reason = _format_exc_reason(exc, EDGE_TTS_TIMEOUT_SEC)
             logger.warning(
-                "Edge-TTS attempt %d/%d failed (%s)", attempt + 1, max_retries, reason
+                "Edge-TTS attempt %d/%d failed voice=%s emotion=%s params=%s (%.0fms, %s)",
+                attempt + 1,
+                max_retries,
+                voice,
+                resolved_emotion,
+                prosody_kwargs,
+                attempt_ms,
+                reason,
             )
             if attempt < max_retries - 1:
-                await asyncio.sleep(0.3)
+                await asyncio.sleep(0.2)
+
+    if prosody_kwargs:
+        elapsed = time.perf_counter() - t_start
+        default_timeout = max(8.0, min(EDGE_TTS_TIMEOUT_SEC, EDGE_TTS_TOTAL_BUDGET_SEC - elapsed))
+        logger.warning(
+            "Retrying Edge-TTS with plain default prosody params={} voice=%s emotion=%s after %d failed prosody attempts (timeout=%.1fs)",
+            voice,
+            resolved_emotion,
+            attempts_run,
+            default_timeout,
+        )
+        default_t0 = time.perf_counter()
+        try:
+            audio = await asyncio.wait_for(
+                _synthesize_edge_once(text, voice),
+                timeout=default_timeout,
+            )
+            default_ms = (time.perf_counter() - default_t0) * 1000.0
+            logger.info(
+                "Edge-TTS succeeded with plain default prosody voice=%s emotion=%s params={} bytes=%d (%.0fms)",
+                voice,
+                resolved_emotion,
+                len(audio),
+                default_ms,
+            )
+            return audio, "edge-tts", ".mp3", resolved_emotion, {}
+        except Exception as exc:
+            last_exc = exc
+            default_ms = (time.perf_counter() - default_t0) * 1000.0
+            reason = _format_exc_reason(exc, default_timeout)
+            logger.warning(
+                "Edge-TTS plain default prosody failed voice=%s emotion=%s params={} (%.0fms, %s)",
+                voice,
+                resolved_emotion,
+                default_ms,
+                reason,
+            )
 
     try:
         fallback_audio = await asyncio.to_thread(_synthesize_macos_say_fallback, text)
         if fallback_audio:
             fallback_reason = (
-                f"timeout>{EDGE_TTS_TIMEOUT_SEC:.1f}s"
-                if isinstance(last_exc, TimeoutError)
-                else f"{type(last_exc).__name__}: {last_exc}"
+                _format_exc_reason(last_exc, EDGE_TTS_TIMEOUT_SEC)
+                if last_exc is not None
+                else "unknown"
             )
             logger.warning(
-                "FALLBACK ACTIVE: Using robotic macOS `say` instead of Edge-TTS (voice=%s, reason=%s)",
+                "FALLBACK ACTIVE: Using robotic macOS `say` instead of Edge-TTS (voice=%s, emotion=%s, tried_params=%s, reason=%s)",
                 voice,
+                resolved_emotion,
+                prosody_kwargs,
                 fallback_reason,
             )
-            return fallback_audio, "macos-say-fallback", ".aiff", resolved_emotion, prosody
+            return fallback_audio, "macos-say-fallback", ".aiff", resolved_emotion, prosody_kwargs
     except Exception as fb_exc:
         logger.error("macOS say fallback also failed: %s", fb_exc)
 
@@ -254,7 +357,11 @@ async def speak_vn(payload: SpeakVnRequest) -> dict[str, Any]:
         ) from exc
 
     livetalking_url = (
-        (payload.livetalking_url or os.getenv("COLAB_LIVETALKING_URL") or "")
+        (
+            payload.livetalking_url
+            if payload.livetalking_url is not None
+            else (os.getenv("COLAB_LIVETALKING_URL") or "")
+        )
         .strip()
         .rstrip("/")
     )

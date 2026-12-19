@@ -581,11 +581,25 @@
         } else if (iceState === 'failed' || connState === 'failed') {
           setWebRTCState('failed');
           stopStatsPolling();
-          showAlert(
-            'error',
-            'Kết nối WebRTC thất bại (ICE failed)',
-            'Mạng Wi-Fi/4G có thể đang chặn UDP. Hãy bổ sung TURN server miễn phí (Metered Open Relay 50GB/tháng hoặc Cloudflare TURN) vào configs/app_config.yaml hoặc biến môi trường TURN_URLS, TURN_USERNAME, TURN_CREDENTIAL rồi thử kết nối lại.'
-          );
+          const hasTurn =
+            Array.isArray(state.iceServers) &&
+            state.iceServers.some((srv) => {
+              const urls = Array.isArray(srv?.urls) ? srv.urls : [srv?.urls];
+              return urls.some((u) => typeof u === 'string' && /^turns?:/i.test(u.trim()));
+            });
+          if (hasTurn) {
+            showAlert(
+              'error',
+              'Kết nối WebRTC bị ngắt (ICE failed)',
+              'TURN đã được cấu hình nhưng kết nối bị ngắt (có thể Colab đã dừng/timeout, URL tunnel đổi, hoặc nghẽn băng thông Colab↔VN). Hãy kiểm tra lại Cell 7/8 trên Colab rồi bấm Kết nối WebRTC lại.'
+            );
+          } else {
+            showAlert(
+              'error',
+              'Kết nối WebRTC thất bại (ICE failed)',
+              'Mạng Wi-Fi/4G có thể đang chặn UDP. Hãy bổ sung TURN server miễn phí (Metered Open Relay 50GB/tháng hoặc Cloudflare TURN) vào configs/app_config.yaml hoặc biến môi trường TURN_URLS, TURN_USERNAME, TURN_CREDENTIAL rồi thử kết nối lại.'
+            );
+          }
         } else if (iceState === 'disconnected') {
           setWebRTCState('connecting');
         } else if (iceState === 'closed' || connState === 'closed') {
